@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+httpx
+python-dotenv
+requests
+apscheduler
+jinja2
+pydantic>=2.6.1
+xxhash
