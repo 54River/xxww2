@@ -454,8 +454,8 @@ class GeminiClient:
             content = message.get("content")
             tool_calls = message.get("tool_calls")
 
-            # 处理 tool 角色返回
-            if role == "tool":
+            # 处理 tool / function 角色返回（Gemini/Vertex 规范要求 functionResponse 使用 user 角色）
+            if role in ("tool", "function"):
                 tool_call_id = message.get("tool_call_id") or ""
                 function_name = tool_call_name_map.get(tool_call_id) or message.get("name")
                 if not function_name and tool_call_id.startswith("call_"):
@@ -470,18 +470,24 @@ class GeminiClient:
                 if not function_name:
                     continue
 
-                resp_content = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+                if content is None:
+                    resp_content = ""
+                elif isinstance(content, str):
+                    resp_content = content
+                else:
+                    resp_content = json.dumps(content, ensure_ascii=False)
+
                 function_response_part = {
                     "functionResponse": {
                         "name": function_name,
                         "response": {"content": resp_content},
                     }
                 }
-                if gemini_history and gemini_history[-1]["role"] == "function":
+                if gemini_history and gemini_history[-1]["role"] == "user":
                     gemini_history[-1]["parts"].append(function_response_part)
                 else:
                     gemini_history.append(
-                        {"role": "function", "parts": [function_response_part]}
+                        {"role": "user", "parts": [function_response_part]}
                     )
                 continue
 
@@ -493,9 +499,12 @@ class GeminiClient:
                 errors.append(f"Invalid role: {role}")
                 continue
 
+            legacy_fc = message.get("function_call") if role == "assistant" else None
+            has_tool_calls = bool(tool_calls) or isinstance(legacy_fc, dict)
+
             parts = []
             if isinstance(content, str):
-                if content != "" or not tool_calls:
+                if content != "" or not has_tool_calls:
                     parts.append({"text": content})
             elif isinstance(content, list):
                 for item in content:
@@ -526,9 +535,12 @@ class GeminiClient:
                         else:
                             errors.append(f"Invalid image URL format for item: {item}")
 
-            # 处理 assistant 携带的 tool_calls
-            if role == "assistant" and isinstance(tool_calls, list):
-                for tc in tool_calls:
+            # 处理 assistant 携带的 tool_calls 或旧版 function_call
+            if role == "assistant":
+                raw_tool_calls = tool_calls if isinstance(tool_calls, list) else []
+                if not raw_tool_calls and isinstance(legacy_fc, dict):
+                    raw_tool_calls = [{"function": legacy_fc}]
+                for tc in raw_tool_calls:
                     if not isinstance(tc, dict):
                         continue
                     func = tc.get("function", {})
