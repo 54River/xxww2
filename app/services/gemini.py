@@ -1,5 +1,7 @@
 import json
 import os
+import threading
+from collections import OrderedDict
 from app.models.schemas import ChatCompletionRequest
 from dataclasses import dataclass
 from typing import Optional, Dict, Any, List, Union
@@ -9,6 +11,72 @@ import string
 import app.config.settings as settings
 
 from app.utils.logging import log
+
+_THOUGHT_SIGNATURE_CACHE: "OrderedDict[str, str]" = OrderedDict()
+_THOUGHT_SIGNATURE_CACHE_MAX = 1000
+_THOUGHT_SIGNATURE_LOCK = threading.Lock()
+_DUMMY_THOUGHT_SIGNATURE = "skip_thought_signature_validator"
+
+
+def _normalize_args_key(args: Any) -> str:
+    if isinstance(args, dict):
+        return json.dumps(args, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    if isinstance(args, str):
+        try:
+            parsed = json.loads(args) if args.strip() else {}
+            if isinstance(parsed, dict):
+                return json.dumps(parsed, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        except (json.JSONDecodeError, TypeError):
+            pass
+        return args.strip()
+    if args is None:
+        return "{}"
+    return json.dumps(args, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def cache_thought_signature(
+    tool_call_id: Optional[str],
+    function_name: Optional[str],
+    args: Any,
+    signature: Optional[str],
+) -> None:
+    """使用 OrderedDict (上限1000) 轻量缓存 tool_call 对应的 thoughtSignature。"""
+    if not signature:
+        return
+    keys = []
+    if tool_call_id:
+        keys.append(f"id:{tool_call_id}")
+    if function_name:
+        keys.append(f"fn:{function_name}:{_normalize_args_key(args)}")
+    if not keys:
+        return
+    with _THOUGHT_SIGNATURE_LOCK:
+        for k in keys:
+            _THOUGHT_SIGNATURE_CACHE[k] = signature
+            _THOUGHT_SIGNATURE_CACHE.move_to_end(k)
+        while len(_THOUGHT_SIGNATURE_CACHE) > _THOUGHT_SIGNATURE_CACHE_MAX:
+            _THOUGHT_SIGNATURE_CACHE.popitem(last=False)
+
+
+def get_cached_thought_signature(
+    tool_call_id: Optional[str],
+    function_name: Optional[str],
+    args: Any,
+) -> Optional[str]:
+    """按 tool_call.id 或 (function_name, 标准化参数) 从内存缓存查询 thoughtSignature。"""
+    candidates = []
+    if tool_call_id:
+        candidates.append(f"id:{tool_call_id}")
+    if function_name:
+        candidates.append(f"fn:{function_name}:{_normalize_args_key(args)}")
+    if not candidates:
+        return None
+    with _THOUGHT_SIGNATURE_LOCK:
+        for k in candidates:
+            if k in _THOUGHT_SIGNATURE_CACHE:
+                _THOUGHT_SIGNATURE_CACHE.move_to_end(k)
+                return _THOUGHT_SIGNATURE_CACHE[k]
+    return None
 
 
 def generate_secure_random_string(length):
@@ -65,12 +133,15 @@ class GeminiResponseWrapper:
                 .get("content", {})
                 .get("parts", [])
             )
-            # 使用列表推导式查找所有包含 'functionCall' 的 part，并提取其值
-            function_calls = [
-                part["functionCall"]
-                for part in parts
-                if isinstance(part, dict) and "functionCall" in part
-            ]
+            # 提取所有包含 'functionCall' 的 part，并保留同级的 thoughtSignature
+            function_calls = []
+            for part in parts:
+                if isinstance(part, dict) and "functionCall" in part and isinstance(part["functionCall"], dict):
+                    fc = dict(part["functionCall"])
+                    thought_sig = part.get("thoughtSignature") or part.get("thought_signature")
+                    if thought_sig:
+                        fc["_thought_signature"] = thought_sig
+                    function_calls.append(fc)
             # 如果列表不为空，则返回列表；否则返回 None
             return function_calls if function_calls else None
         except (KeyError, IndexError, TypeError):
@@ -560,12 +631,26 @@ class GeminiClient:
                         parsed_args = raw_args
                     else:
                         parsed_args = {}
+
+                    # 优先从 extra_content / 兼容字段获取 thought_signature，否则从内存缓存获取
+                    extra_google = tc.get("extra_content", {}).get("google", {}) if isinstance(tc.get("extra_content"), dict) else {}
+                    thought_sig = (
+                        (extra_google.get("thought_signature") or extra_google.get("thoughtSignature") if isinstance(extra_google, dict) else None)
+                        or tc.get("thought_signature")
+                        or tc.get("thoughtSignature")
+                        or get_cached_thought_signature(tc_id, func_name, parsed_args)
+                    )
+                    if not thought_sig:
+                        thought_sig = _DUMMY_THOUGHT_SIGNATURE
+                        log("WARNING", f"工具调用 '{func_name}' 缺少 thought_signature，已使用官方兼容兜底签名")
+
                     parts.append(
                         {
                             "functionCall": {
                                 "name": func_name,
                                 "args": parsed_args,
-                            }
+                            },
+                            "thoughtSignature": thought_sig,
                         }
                     )
 

@@ -110,14 +110,18 @@ def openAI_from_Gemini(response, stream=True):
     }
 
     if response.function_call:
+        from app.services.gemini import cache_thought_signature
+
         tool_calls = []
         # 处理函数调用的每一部分
         for idx, part in enumerate(response.function_call):
             function_name = part.get("name")
+            args_dict = part.get("args", {})
             # Gemini 的 args 是 dict, OpenAI 需要 string
-            function_args_str = json.dumps(part.get("args", {}), ensure_ascii=False)
+            function_args_str = json.dumps(args_dict, ensure_ascii=False)
 
             tool_call_id = f"call_{function_name}_{idx}"  # 编码函数名和序号到 ID
+            thought_sig = part.get("_thought_signature") or part.get("thoughtSignature") or part.get("thought_signature")
             tool_call_item = {
                 "id": tool_call_id,
                 "type": "function",
@@ -126,6 +130,13 @@ def openAI_from_Gemini(response, stream=True):
                     "arguments": function_args_str,
                 },
             }
+            if thought_sig:
+                tool_call_item["extra_content"] = {
+                    "google": {
+                        "thought_signature": thought_sig,
+                    }
+                }
+                cache_thought_signature(tool_call_id, function_name, args_dict, thought_sig)
             if stream:
                 tool_call_item["index"] = idx
             tool_calls.append(tool_call_item)
