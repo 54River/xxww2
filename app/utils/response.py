@@ -60,6 +60,22 @@ def gemini_from_text(
         return gemini_response
 
 
+def _map_finish_reason(finish_reason, has_tool_calls=False):
+    """将 Gemini finishReason 映射为标准 OpenAI finish_reason"""
+    if not finish_reason:
+        return None
+    mapping = {
+        "STOP": "tool_calls" if has_tool_calls else "stop",
+        "MAX_TOKENS": "length",
+        "SAFETY": "content_filter",
+        "RECITATION": "content_filter",
+        "BLOCKLIST": "content_filter",
+        "PROHIBITED_CONTENT": "content_filter",
+        "SPII": "content_filter",
+    }
+    return mapping.get(finish_reason, finish_reason.lower())
+
+
 def openAI_from_Gemini(response, stream=True):
     """
     根据 GeminiResponseWrapper 对象创建 OpenAI 标准响应对象块。
@@ -73,11 +89,13 @@ def openAI_from_Gemini(response, stream=True):
     now_time = int(time.time())
     chunk_id = f"chatcmpl-{now_time}"  # 使用时间戳生成唯一 ID
     content_chunk = {}
+    has_tool_calls = bool(response.function_call)
+    mapped_finish_reason = _map_finish_reason(response.finish_reason, has_tool_calls=has_tool_calls)
     formatted_chunk = {
         "id": chunk_id,
         "created": now_time,
         "model": response.model,
-        "choices": [{"index": 0, "finish_reason": response.finish_reason}],
+        "choices": [{"index": 0, "finish_reason": mapped_finish_reason}],
     }
 
     # 准备 usage 数据，处理属性缺失或为 None 的情况
@@ -94,22 +112,23 @@ def openAI_from_Gemini(response, stream=True):
     if response.function_call:
         tool_calls = []
         # 处理函数调用的每一部分
-        for part in response.function_call:
+        for idx, part in enumerate(response.function_call):
             function_name = part.get("name")
             # Gemini 的 args 是 dict, OpenAI 需要 string
             function_args_str = json.dumps(part.get("args", {}), ensure_ascii=False)
 
-            tool_call_id = f"call_{function_name}"  # 编码函数名到 ID
-            tool_calls.append(
-                {
-                    "id": tool_call_id,
-                    "type": "function",
-                    "function": {
-                        "name": function_name,
-                        "arguments": function_args_str,
-                    },
-                }
-            )
+            tool_call_id = f"call_{function_name}_{idx}"  # 编码函数名和序号到 ID
+            tool_call_item = {
+                "id": tool_call_id,
+                "type": "function",
+                "function": {
+                    "name": function_name,
+                    "arguments": function_args_str,
+                },
+            }
+            if stream:
+                tool_call_item["index"] = idx
+            tool_calls.append(tool_call_item)
 
         content_chunk = {
             "role": "assistant",

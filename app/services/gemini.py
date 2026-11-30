@@ -154,6 +154,14 @@ class GeminiClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
 
+    # 判断是否为支持思考模式的模型
+    @staticmethod
+    def _is_thinking_model(model: str) -> bool:
+        m = (model or "").lower()
+        if any(x in m for x in ["image", "tts", "embedding", "imagen", "veo", "aqa"]):
+            return False
+        return any(x in m for x in ["gemini-2.5", "gemini-3", "thinking"])
+
     # 请求参数处理
     def _convert_request_data(
         self, request, contents, safety_settings, system_instruction
@@ -161,35 +169,25 @@ class GeminiClient:
         model = request.model
         format_type = getattr(request, "format_type", None)
         if format_type and (format_type == "gemini"):
-            api_version = "v1alpha" if "think" in request.model else "v1beta"
+            api_version = "v1alpha" if "thinking-exp" in model else "v1beta"
             if request.payload:
                 # 将 Pydantic 模型转换为字典, 假设 Pydantic V2+
                 data = request.payload.model_dump(exclude_none=True)
-            # # 注入搜索提示
-            # if settings.search["search_mode"] and request.model and request.model.endswith("-search"):
-            #     data.insert(len(data)-2,{'role': 'user', 'parts': [{'text':settings.search["search_prompt"]}]})
-
-            # # 注入随机字符串
-            # if settings.RANDOM_STRING:
-            #     data.insert(1,{'role': 'user', 'parts': [{'text': generate_secure_random_string(settings.RANDOM_STRING_LENGTH)}]})
-            #     data.insert(len(data)-1,{'role': 'user', 'parts': [{'text': generate_secure_random_string(settings.RANDOM_STRING_LENGTH)}]})
-            #     log('INFO', "伪装消息成功")
-
         else:
             api_version, data = self._convert_openAI_request(
                 request, contents, safety_settings, system_instruction
             )
 
         # 联网模式
-        if settings.search["search_mode"] and request.model.endswith("-search"):
+        if settings.search["search_mode"] and model.endswith("-search"):
             log(
                 "INFO",
                 "开启联网搜索模式",
-                extra={"key": self.api_key[:8], "model": request.model},
+                extra={"key": self.api_key[:8], "model": model},
             )
 
             data.setdefault("tools", []).append({"google_search": {}})
-            model = request.model.removesuffix("-search")
+            model = model.removesuffix("-search")
 
         return api_version, model, data
 
@@ -200,9 +198,14 @@ class GeminiClient:
         safety_settings,
         system_instruction,
     ):
+        max_tokens = (
+            request.max_completion_tokens
+            if getattr(request, "max_completion_tokens", None) is not None
+            else request.max_tokens
+        )
         config_params = {
             "temperature": request.temperature,
-            "maxOutputTokens": request.max_tokens,
+            "maxOutputTokens": max_tokens,
             "topP": request.top_p,
             "topK": request.top_k,
             "stopSequences": request.stop
@@ -212,20 +215,53 @@ class GeminiClient:
             else None,
             "candidateCount": request.n,
         }
+
+        # 兼容 OpenAI response_format (json_object / json_schema)
+        response_format = getattr(request, "response_format", None)
+        if isinstance(response_format, dict):
+            fmt_type = response_format.get("type")
+            if fmt_type == "json_object":
+                config_params["responseMimeType"] = "application/json"
+            elif fmt_type == "json_schema":
+                config_params["responseMimeType"] = "application/json"
+                schema = response_format.get("json_schema", {}).get("schema")
+                if isinstance(schema, dict):
+                    config_params["responseSchema"] = schema
+
+        # 智能构建 thinkingConfig：仅对思考模型或显式请求思考参数时生效，避免非思考模型报 400
         thinking_config = {}
-        if settings.ENABLE_THINKING:
-            if request.thinking_budget is not None:
+        is_thinking_model = self._is_thinking_model(request.model)
+        reasoning_effort = getattr(request, "reasoning_effort", None)
+        effort_budget_map = {
+            "none": 0,
+            "minimal": 0,
+            "low": 1024,
+            "medium": 8192,
+            "high": 24576,
+        }
+
+        if settings.ENABLE_THINKING and (
+            is_thinking_model
+            or request.thinking_budget is not None
+            or reasoning_effort is not None
+        ):
+            if reasoning_effort is not None:
+                effort_key = str(reasoning_effort).lower()
+                if effort_key in effort_budget_map:
+                    thinking_config["thinkingBudget"] = effort_budget_map[effort_key]
+            elif request.thinking_budget is not None:
                 thinking_config["thinkingBudget"] = request.thinking_budget
-            
-            if getattr(request, "enable_thinking", False):
-                thinking_config["include_thoughts"] = True
+
+            # 当思考未显式关闭且预算不为 0 时，开启思考内容返回
+            if getattr(request, "enable_thinking", True) and thinking_config.get("thinkingBudget") != 0:
+                thinking_config["includeThoughts"] = True
 
         if thinking_config:
             config_params["thinkingConfig"] = thinking_config
-            
+
         generationConfig = {k: v for k, v in config_params.items() if v is not None}
 
-        api_version = "v1alpha" if "think" in request.model else "v1beta"
+        api_version = "v1alpha" if "thinking-exp" in request.model else "v1beta"
 
         data = {
             "contents": contents,
@@ -389,15 +425,14 @@ class GeminiClient:
     def convert_messages(self, messages, use_system_prompt=False, model=None):
         gemini_history = []
         errors = []
+        tool_call_name_map = {}
 
-        system_instruction_text = ""
         system_instruction_parts = []  # 用于收集系统指令文本
 
         # 处理系统指令
         if use_system_prompt:
             # 遍历消息列表，查找开头的连续 system 消息
-            for i, message in enumerate(messages):
-                # 必须是 system 角色且内容是字符串
+            for message in messages:
                 if message.get("role") == "system" and isinstance(
                     message.get("content"), str
                 ):
@@ -405,7 +440,6 @@ class GeminiClient:
                 else:
                     break  # 遇到第一个非 system 或内容非字符串的消息就停止
 
-        # 将收集到的系统指令合并为一个字符串
         system_instruction_text = "\n".join(system_instruction_parts)
         system_instruction = (
             {"parts": [{"text": system_instruction_text}]}
@@ -414,56 +448,61 @@ class GeminiClient:
         )
 
         # 转换主要消息
-
-        for i, message in enumerate(messages):
+        start_idx = len(system_instruction_parts) if use_system_prompt else 0
+        for message in messages[start_idx:]:
             role = message.get("role")
             content = message.get("content")
-            if isinstance(content, str):
-                if role == "tool":
-                    role_to_use = "function"
-                    tool_call_id = message.get("tool_call_id")
+            tool_calls = message.get("tool_calls")
 
-                    prefix = "call_"
-                    if tool_call_id.startswith(prefix):
-                        # 假设 tool_call_id = f"call_{function_name}" (response.py中的处理)
-                        function_name = tool_call_id[len(prefix) :]
+            # 处理 tool 角色返回
+            if role == "tool":
+                tool_call_id = message.get("tool_call_id") or ""
+                function_name = tool_call_name_map.get(tool_call_id) or message.get("name")
+                if not function_name and tool_call_id.startswith("call_"):
+                    # 兼容旧格式 call_{name} 或 call_{name}_{idx}
+                    raw_name = tool_call_id[len("call_"):]
+                    parts_split = raw_name.rsplit("_", 1)
+                    if len(parts_split) == 2 and parts_split[1].isdigit():
+                        function_name = parts_split[0]
                     else:
-                        continue
+                        function_name = raw_name
 
-                    function_response_part = {
-                        "functionResponse": {
-                            "name": function_name,
-                            "response": {"content": content},
-                        }
+                if not function_name:
+                    continue
+
+                resp_content = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+                function_response_part = {
+                    "functionResponse": {
+                        "name": function_name,
+                        "response": {"content": resp_content},
                     }
-
-                    gemini_history.append(
-                        {"role": role_to_use, "parts": [function_response_part]}
-                    )
-
-                    continue
-                elif role in ["user", "system"]:
-                    role_to_use = "user"
-                elif role == "assistant":
-                    role_to_use = "model"
-
-                else:
-                    errors.append(f"Invalid role: {role}")
-                    continue
-
-                # Gemini 的一个重要规则：连续的同角色消息需要合并
-                # 如果 gemini_history 已有内容，并且最后一条消息的角色和当前要添加的角色相同
-                if gemini_history and gemini_history[-1]["role"] == role_to_use:
-                    gemini_history[-1]["parts"].append({"text": content})
+                }
+                if gemini_history and gemini_history[-1]["role"] == "function":
+                    gemini_history[-1]["parts"].append(function_response_part)
                 else:
                     gemini_history.append(
-                        {"role": role_to_use, "parts": [{"text": content}]}
+                        {"role": "function", "parts": [function_response_part]}
                     )
+                continue
+
+            if role in ["user", "system"]:
+                role_to_use = "user"
+            elif role == "assistant":
+                role_to_use = "model"
+            else:
+                errors.append(f"Invalid role: {role}")
+                continue
+
+            parts = []
+            if isinstance(content, str):
+                if content != "" or not tool_calls:
+                    parts.append({"text": content})
             elif isinstance(content, list):
-                parts = []
                 for item in content:
+                    if not isinstance(item, dict):
+                        continue
                     if item.get("type") == "text":
-                        parts.append({"text": item.get("text")})
+                        parts.append({"text": item.get("text", "")})
                     elif item.get("type") == "image_url":
                         image_data = item.get("image_url", {}).get("url", "")
                         if image_data.startswith("data:image/"):
@@ -487,35 +526,64 @@ class GeminiClient:
                         else:
                             errors.append(f"Invalid image URL format for item: {item}")
 
-                if parts:
-                    if role in ["user", "system"]:
-                        role_to_use = "user"
-                    elif role == "assistant":
-                        role_to_use = "model"
-                    else:
-                        errors.append(f"Invalid role: {role}")
+            # 处理 assistant 携带的 tool_calls
+            if role == "assistant" and isinstance(tool_calls, list):
+                for tc in tool_calls:
+                    if not isinstance(tc, dict):
                         continue
-
-                    if gemini_history and gemini_history[-1]["role"] == role_to_use:
-                        gemini_history[-1]["parts"].extend(parts)
+                    func = tc.get("function", {})
+                    func_name = func.get("name")
+                    if not func_name:
+                        continue
+                    tc_id = tc.get("id")
+                    if tc_id:
+                        tool_call_name_map[tc_id] = func_name
+                    raw_args = func.get("arguments", "{}")
+                    if isinstance(raw_args, str):
+                        try:
+                            parsed_args = json.loads(raw_args) if raw_args.strip() else {}
+                        except json.JSONDecodeError:
+                            parsed_args = {"raw": raw_args}
+                    elif isinstance(raw_args, dict):
+                        parsed_args = raw_args
                     else:
-                        gemini_history.append({"role": role_to_use, "parts": parts})
+                        parsed_args = {}
+                    parts.append(
+                        {
+                            "functionCall": {
+                                "name": func_name,
+                                "args": parsed_args,
+                            }
+                        }
+                    )
+
+            if not parts:
+                continue
+
+            # Gemini 规则：连续的同角色消息需要合并
+            if gemini_history and gemini_history[-1]["role"] == role_to_use:
+                gemini_history[-1]["parts"].extend(parts)
+            else:
+                gemini_history.append({"role": role_to_use, "parts": parts})
+
         if errors:
             return errors
 
         # --- 后处理 ---
 
         # 注入搜索提示
-        if settings.search["search_mode"] and model and model.endswith("-search"):
+        if settings.search["search_mode"] and model and model.endswith("-search") and gemini_history:
+            insert_pos = max(0, len(gemini_history) - 2)
             gemini_history.insert(
-                len(gemini_history) - 2,
+                insert_pos,
                 {"role": "user", "parts": [{"text": settings.search["search_prompt"]}]},
             )
 
         # 注入随机字符串
-        if settings.RANDOM_STRING:
+        if settings.RANDOM_STRING and gemini_history:
+            first_pos = min(1, len(gemini_history))
             gemini_history.insert(
-                1,
+                first_pos,
                 {
                     "role": "user",
                     "parts": [
@@ -527,8 +595,9 @@ class GeminiClient:
                     ],
                 },
             )
+            last_pos = max(0, len(gemini_history) - 1)
             gemini_history.insert(
-                len(gemini_history) - 1,
+                last_pos,
                 {
                     "role": "user",
                     "parts": [
@@ -555,12 +624,17 @@ class GeminiClient:
             data = response.json()
             models = []
             for model in data.get("models", []):
-                models.append(model["name"])
+                # 仅保留支持文本/多模态对话生成的模型，过滤掉 embedding/imagen/aqa 等
+                methods = model.get("supportedGenerationMethods", [])
+                if methods and "generateContent" not in methods:
+                    continue
+                name = model["name"]
+                models.append(name)
                 if (
-                    model["name"].startswith("models/gemini-2")
+                    (name.startswith("models/gemini-2") or name.startswith("models/gemini-3"))
                     and settings.search["search_mode"]
                 ):
-                    models.append(model["name"] + "-search")
+                    models.append(name + "-search")
             models.extend(GeminiClient.EXTRA_MODELS)
 
             return models

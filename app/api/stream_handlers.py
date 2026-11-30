@@ -326,7 +326,7 @@ async def stream_response_generator(
                 chat_request,
                 contents,
                 safety_settings_g2
-                if "gemini-2.5" in chat_request.model
+                if ("gemini-2" in chat_request.model or "gemini-3" in chat_request.model)
                 else safety_settings,
                 system_instruction,
             )
@@ -455,7 +455,7 @@ async def handle_fake_streaming(
             chat_request,
             contents,
             safety_settings_g2
-            if "gemini-2.5" in chat_request.model
+            if ("gemini-2" in chat_request.model or "gemini-3" in chat_request.model)
             else safety_settings,
             system_instruction,
         )

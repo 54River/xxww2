@@ -13,14 +13,16 @@ class ChatCompletionRequest(BaseModel):
     stream: bool = False
     stop: Optional[Union[str, List[str]]] = None
     max_tokens: Optional[int] = None
+    max_completion_tokens: Optional[int] = None
     presence_penalty: Optional[float] = 0.0
     frequency_penalty: Optional[float] = 0.0
     seed: Optional[int] = None
     logprobs: Optional[int] = None
     response_logprobs: Optional[bool] = None
-    thinking_budget: Optional[int] = -1
+    thinking_budget: Optional[int] = None
     enable_thinking: Optional[bool] = True
     reasoning_effort: Optional[str] = None
+    response_format: Optional[Dict[str, Any]] = None
     # 函数调用
     tools: Optional[List[Dict[str, Any]]] = None
     tool_choice: Optional[Union[Literal["none", "auto"], Dict[str, Any]]] = "auto"
