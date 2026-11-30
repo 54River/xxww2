@@ -71,10 +71,24 @@ const dashboardStore = useDashboardStore()
   margin-bottom: 20px;
 }
 
-/* 移动端优化 - 保持三栏但减小间距 */
+/* 移动端优化 - 最多2列并允许自然换行 */
 @media (max-width: 768px) {
   .stats-grid {
-    gap: 8px;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+
+  .stat-card {
+    padding: 12px 10px;
+  }
+
+  .stat-value {
+    font-size: 20px;
+  }
+
+  .stat-label {
+    font-size: 13px;
+    line-height: 1.35;
   }
 }
 
@@ -88,6 +102,7 @@ const dashboardStore = useDashboardStore()
   position: relative;
   overflow: hidden;
   border: 1px solid var(--card-border);
+  min-width: 0;
 }
 
 .stat-card::before {
@@ -116,9 +131,7 @@ const dashboardStore = useDashboardStore()
   font-size: 24px;
   font-weight: bold;
   color: var(--button-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: break-word;
   transition: all 0.3s ease;
   margin-bottom: 5px;
   position: relative;
@@ -129,9 +142,9 @@ const dashboardStore = useDashboardStore()
   font-size: 14px;
   color: var(--color-text);
   margin-top: 5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.4;
+  white-space: normal;
+  word-break: break-word;
   transition: all 0.3s ease;
   opacity: 0.8;
 }

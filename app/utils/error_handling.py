@@ -6,6 +6,7 @@ import asyncio
 import re
 from fastapi import HTTPException
 from app.utils.logging import log
+from app.utils.stats import api_stats_manager
 
 logger = logging.getLogger("my_logger")
 
@@ -38,6 +39,7 @@ def handle_gemini_error(error, current_api_key) -> str:
     # 同时检查 requests 和 httpx 的 HTTPError
     if isinstance(error, (requests.exceptions.HTTPError, httpx.HTTPStatusError)):
         status_code = error.response.status_code
+        api_stats_manager.record_error(current_api_key, status_code)
         log_extra = {"key": key_for_log, "status_code": status_code}
         error_message = ""  # 初始化 error_message
 

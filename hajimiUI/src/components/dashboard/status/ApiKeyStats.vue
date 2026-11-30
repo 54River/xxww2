@@ -758,6 +758,26 @@ const totalTokens = computed(() => {
         <div class="stat-label">分钟Token消耗</div>
       </div>
     </div>
+
+    <!-- 收起时显示的总错误次数统计 -->
+    <div v-if="!apiKeyStatsVisible" class="stats-grid error-stats-grid">
+      <div class="stat-card error-stat-card">
+        <div class="stat-value error-value">{{ dashboardStore.errorStats['503'] }}</div>
+        <div class="stat-label">503错误次数</div>
+      </div>
+      <div class="stat-card error-stat-card">
+        <div class="stat-value error-value">{{ dashboardStore.errorStats['429'] }}</div>
+        <div class="stat-label">429错误次数</div>
+      </div>
+      <div class="stat-card error-stat-card">
+        <div class="stat-value error-value">{{ dashboardStore.errorStats['400'] }}</div>
+        <div class="stat-label">400错误次数</div>
+      </div>
+      <div class="stat-card error-stat-card">
+        <div class="stat-value error-value">{{ dashboardStore.errorStats.other }}</div>
+        <div class="stat-label">其他错误次数</div>
+      </div>
+    </div>
     
     <!-- 添加实时API调用图表 -->
     <ApiCallsChart v-if="!apiKeyStatsVisible" />
@@ -809,6 +829,17 @@ const totalTokens = computed(() => {
             <div class="total-tokens">
               <span class="total-tokens-label">总Token使用量:</span>
               <span class="total-tokens-value">{{ stat.total_tokens.toLocaleString() }}</span>
+            </div>
+
+            <!-- 显示该密钥的错误码统计 -->
+            <div class="key-error-stats">
+              <span class="key-error-label">错误统计:</span>
+              <div class="key-error-tags">
+                <span class="error-tag">503: {{ stat.error_stats?.['503'] || 0 }}</span>
+                <span class="error-tag">429: {{ stat.error_stats?.['429'] || 0 }}</span>
+                <span class="error-tag">400: {{ stat.error_stats?.['400'] || 0 }}</span>
+                <span class="error-tag">其他: {{ stat.error_stats?.other || 0 }}</span>
+              </div>
             </div>
             
             <!-- 模型使用统计 -->
@@ -1238,6 +1269,44 @@ const totalTokens = computed(() => {
   margin-bottom: 20px;
 }
 
+.error-stats-grid {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.error-value {
+  color: var(--color-danger, #ef4444);
+}
+
+.key-error-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.key-error-label {
+  color: var(--color-text);
+  opacity: 0.8;
+}
+
+.key-error-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.error-tag {
+  background-color: rgba(239, 68, 68, 0.1);
+  color: var(--color-danger, #ef4444);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: var(--radius-sm, 4px);
+  padding: 2px 6px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
 .stat-card {
   background-color: var(--stats-item-bg);
   padding: 15px;
@@ -1248,6 +1317,7 @@ const totalTokens = computed(() => {
   position: relative;
   overflow: hidden;
   border: 1px solid var(--card-border);
+  min-width: 0;
 }
 
 .stat-card::before {
@@ -1276,9 +1346,7 @@ const totalTokens = computed(() => {
   font-size: 24px;
   font-weight: bold;
   color: var(--button-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: break-word;
   transition: all 0.3s ease;
   margin-bottom: 5px;
 }
@@ -1287,11 +1355,53 @@ const totalTokens = computed(() => {
   font-size: 14px;
   color: var(--color-text);
   margin-top: 5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.4;
+  white-space: normal;
+  word-break: break-word;
   transition: all 0.3s ease;
   opacity: 0.8;
+}
+
+@media (max-width: 768px) {
+  .stats-grid,
+  .error-stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+
+  .stat-card {
+    padding: 12px 10px;
+  }
+
+  .stat-value {
+    font-size: 20px;
+  }
+
+  .stat-label {
+    font-size: 13px;
+    line-height: 1.35;
+  }
+}
+
+@media (max-width: 480px) {
+  .stats-grid,
+  .error-stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .stat-card {
+    padding: 10px 8px;
+  }
+
+  .stat-value {
+    font-size: 18px;
+  }
+
+  .stat-label {
+    font-size: 12px;
+    line-height: 1.35;
+  }
 }
 
 /* 总计信息样式 */

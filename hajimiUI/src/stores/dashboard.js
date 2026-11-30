@@ -41,6 +41,13 @@ export const useDashboardStore = defineStore('dashboard', () => {
   })
 
   const apiKeyStats = ref([])
+  const errorStats = ref({
+    '503': 0,
+    '429': 0,
+    '400': 0,
+    other: 0,
+    total: 0
+  })
   const logs = ref([])
   const isRefreshing = ref(false)
   const isConfigLoaded = ref(false)
@@ -135,6 +142,17 @@ export const useDashboardStore = defineStore('dashboard', () => {
       maxEmptyResponses: data.max_empty_responses || 0
     }
 
+    // 更新错误统计
+    if (data.error_stats) {
+      errorStats.value = {
+        '503': data.error_stats['503'] || 0,
+        '429': data.error_stats['429'] || 0,
+        '400': data.error_stats['400'] || 0,
+        other: data.error_stats.other || 0,
+        total: data.error_stats.total || 0
+      }
+    }
+
     // 更新API密钥统计
     if (data.api_key_stats) {
       apiKeyStats.value = data.api_key_stats.map(stat => ({
@@ -226,6 +244,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     status,
     config,
     apiKeyStats,
+    errorStats,
     logs,
     isRefreshing,
     timeSeriesData,  // 导出时间序列数据

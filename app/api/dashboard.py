@@ -102,6 +102,7 @@ async def get_dashboard_data():
         "current_time": datetime.now().strftime("%H:%M:%S"),
         "logs": recent_logs,
         "api_key_stats": api_key_stats,
+        "error_stats": api_stats_manager.get_error_summary(),
         # 添加配置信息
         "max_requests_per_minute": settings.MAX_REQUESTS_PER_MINUTE,
         "max_requests_per_day_per_ip": settings.MAX_REQUESTS_PER_DAY_PER_IP,

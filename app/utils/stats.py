@@ -26,6 +26,10 @@ class ApiStatsManager:
             Counter
         )  # 记录每个API密钥对每个模型的token使用量
 
+        # 记录上游错误码次数（503, 429, 400 及其他）
+        self.error_counts = Counter()
+        self.api_key_error_counts = defaultdict(Counter)
+
         # 用于时间序列分析的数据结构（最近24小时，按分钟分组）
         self.time_buckets = {}  # 格式: {timestamp_minute: {"calls": count, "tokens": count}}
 
@@ -266,6 +270,29 @@ class ApiStatsManager:
 
         return calls_series, tokens_series
 
+    def record_error(self, api_key, status_code):
+        """轻量级记录上游HTTP错误码次数（503/429/400/other）"""
+        code_key = str(status_code) if status_code in (503, 429, 400) else "other"
+        with self._counters_lock:
+            self.error_counts[code_key] += 1
+            if api_key:
+                self.api_key_error_counts[api_key][code_key] += 1
+
+    def get_error_summary(self):
+        """获取总错误码统计"""
+        with self._counters_lock:
+            c503 = self.error_counts["503"]
+            c429 = self.error_counts["429"]
+            c400 = self.error_counts["400"]
+            cother = self.error_counts["other"]
+            return {
+                "503": c503,
+                "429": c429,
+                "400": c400,
+                "other": cother,
+                "total": c503 + c429 + c400 + cother,
+            }
+
     def get_api_key_stats(self, api_keys):
         """获取API密钥的详细统计信息"""
         stats = []
@@ -281,6 +308,12 @@ class ApiStatsManager:
                     tokens = self.api_model_tokens[api_key][model]
                     model_stats[model] = {"calls": count, "tokens": tokens}
 
+                key_errs = self.api_key_error_counts[api_key]
+                e503 = key_errs["503"]
+                e429 = key_errs["429"]
+                e400 = key_errs["400"]
+                eother = key_errs["other"]
+
                 usage_percent = (
                     (calls_24h / settings.API_KEY_DAILY_LIMIT) * 100
                     if settings.API_KEY_DAILY_LIMIT > 0
@@ -295,6 +328,13 @@ class ApiStatsManager:
                         "limit": settings.API_KEY_DAILY_LIMIT,
                         "usage_percent": round(usage_percent, 2),
                         "model_stats": model_stats,
+                        "error_stats": {
+                            "503": e503,
+                            "429": e429,
+                            "400": e400,
+                            "other": eother,
+                            "total": e503 + e429 + e400 + eother,
+                        },
                     }
                 )
 
@@ -310,6 +350,8 @@ class ApiStatsManager:
             self.api_key_tokens.clear()
             self.model_tokens.clear()
             self.api_model_tokens.clear()
+            self.error_counts.clear()
+            self.api_key_error_counts.clear()
 
         with self._time_series_lock:
             self.time_buckets.clear()
