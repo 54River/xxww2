@@ -519,7 +519,7 @@ async def handle_fake_streaming(
     except Exception as e:
         error_detail = handle_gemini_error(e, api_key)
         status_code = getattr(getattr(e, "response", None), "status_code", None)
-        if status_code in (500, 502, 503, 504):
+        if status_code in (429, 500, 502, 503, 504):
             jitter = random.uniform(1.0, 5.0)
             log(
                 "warning",
