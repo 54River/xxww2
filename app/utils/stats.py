@@ -31,7 +31,7 @@ class ApiStatsManager:
         self.api_key_error_counts = defaultdict(Counter)
 
         # 用于时间序列分析的数据结构（最近24小时，按分钟分组）
-        self.time_buckets = {}  # 格式: {timestamp_minute: {"calls": count, "tokens": count, "errors": count}}
+        self.time_buckets = {}  # 格式: {timestamp_minute: {"calls": count, "tokens": count}}
 
         # 保存与兼容格式相关的调用日志（最小化存储）
         self.recent_calls = []  # 仅保存最近的少量调用，用于前端展示
@@ -128,7 +128,7 @@ class ApiStatsManager:
 
         with self._time_series_lock:
             if minute_ts not in self.time_buckets:
-                self.time_buckets[minute_ts] = {"calls": 0, "tokens": 0, "errors": 0}
+                self.time_buckets[minute_ts] = {"calls": 0, "tokens": 0}
 
             self.time_buckets[minute_ts]["calls"] += 1
             self.time_buckets[minute_ts]["tokens"] += tokens
@@ -252,54 +252,31 @@ class ApiStatsManager:
 
         calls_series = []
         tokens_series = []
-        success_rate_series = []
 
         with self._time_series_lock:
             for i in range(minutes, -1, -1):
                 minute_dt = now - timedelta(minutes=i)
                 minute_ts = self._get_minute_timestamp(minute_dt)
 
-                bucket = self.time_buckets.get(
-                    minute_ts, {"calls": 0, "tokens": 0, "errors": 0}
-                )
-                calls_val = bucket.get("calls", 0)
-                errors_val = bucket.get("errors", 0)
-                total_attempts = calls_val + errors_val
-                success_rate = (
-                    round((calls_val / total_attempts) * 100, 2)
-                    if total_attempts > 0
-                    else None
+                bucket = self.time_buckets.get(minute_ts, {"calls": 0, "tokens": 0})
+
+                calls_series.append(
+                    {"time": minute_dt.strftime("%H:%M"), "value": bucket["calls"]}
                 )
 
-                time_label = minute_dt.strftime("%H:%M")
-                calls_series.append({"time": time_label, "value": calls_val})
-                tokens_series.append({"time": time_label, "value": bucket.get("tokens", 0)})
-                success_rate_series.append(
-                    {
-                        "time": time_label,
-                        "value": success_rate,
-                        "calls": calls_val,
-                        "errors": errors_val,
-                    }
+                tokens_series.append(
+                    {"time": minute_dt.strftime("%H:%M"), "value": bucket["tokens"]}
                 )
 
-        return calls_series, tokens_series, success_rate_series
+        return calls_series, tokens_series
 
     def record_error(self, api_key, status_code):
         """轻量级记录上游HTTP错误码次数（503/429/400/other）"""
         code_key = str(status_code) if status_code in (503, 429, 400) else "other"
-        now = datetime.now()
-        minute_ts = self._get_minute_timestamp(now)
         with self._counters_lock:
             self.error_counts[code_key] += 1
             if api_key:
                 self.api_key_error_counts[api_key][code_key] += 1
-        with self._time_series_lock:
-            if minute_ts not in self.time_buckets:
-                self.time_buckets[minute_ts] = {"calls": 0, "tokens": 0, "errors": 0}
-            self.time_buckets[minute_ts]["errors"] = (
-                self.time_buckets[minute_ts].get("errors", 0) + 1
-            )
 
     def get_error_summary(self):
         """获取总错误码统计"""
