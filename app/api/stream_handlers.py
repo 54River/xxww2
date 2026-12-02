@@ -1,5 +1,6 @@
 import asyncio
 import json
+import random
 import time
 from fastapi.responses import StreamingResponse
 from app.models.schemas import ChatCompletionRequest
@@ -516,9 +517,22 @@ async def handle_fake_streaming(
         return "success"
 
     except Exception as e:
-        handle_gemini_error(e, api_key)
-        # log('error', f"假流式模式: API密钥 {api_key[:8]}... 请求失败: {error_detail}",
-        #     extra={'key': api_key[:8], 'request_type': 'fake-stream', 'model': chat_request.model})
+        error_detail = handle_gemini_error(e, api_key)
+        status_code = getattr(getattr(e, "response", None), "status_code", None)
+        if status_code in (500, 502, 503, 504):
+            jitter = random.uniform(1.0, 5.0)
+            log(
+                "warning",
+                f"假流式遇 {status_code}，抖动等待 {jitter:.2f}s 后进入下一轮轮询",
+                extra={
+                    "key": api_key[:8],
+                    "request_type": "fake-stream",
+                    "model": chat_request.model,
+                    "status_code": int(status_code),
+                    "error_message": error_detail,
+                },
+            )
+            await asyncio.sleep(jitter)
         return "error"
 
 

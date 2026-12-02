@@ -1,12 +1,6 @@
 {
   "recent_edits": [
     {
-      "path": "app/api/stream_handlers.py",
-      "timestamp": "2026-12-02T14:00:32.725Z",
-      "snapshot_id": "20261202_220032_687",
-      "diff": "--- a/app/api/stream_handlers.py\n+++ b/app/api/stream_handlers.py\n@@ -320,14 +320,17 @@\n         success = False\n         try:\n             client = GeminiClient(api_key)\n+            use_g2_safety = client._is_thinking_model(chat_request.model) or (\n+                \"gemini-2\" in (chat_request.model or \"\").lower()\n+            )\n+            stream_chunk_id = None\n+            stream_created = None\n \n             # 获取流式响应\n             stream_generator = client.stream_chat(\n                 chat_request,\n                 contents,\n-                safety_settings_g2\n-                if (\"gemini-2\" in chat_request.model or \"gemini-3\" in chat_request.model)\n-                else safety_settings,\n+                safety_settings_g2 if use_g2_safety else safety_settings,\n                 system_instruction,\n             )\n             token = 0\n@@ -342,7 +345,16 @@\n                         json_payload = json.dumps(chunk.data, ensure_ascii=False)\n                         data = f\"data: {json_payload}\\n\\n\"\n                     else:\n-                        data = openAI_from_Gemini(chunk, stream=True)\n+                        if stream_chunk_id is None:\n+                            import time\n+                            stream_created = int(time.time())\n+                            stream_chunk_id = f\"chatcmpl-{stream_created}\"\n+                        data = openAI_from_Gemini(\n+                            chunk,\n+                            stream=True,\n+                            chunk_id=stream_chunk_id,\n+                            created=stream_created,\n+                        )\n \n                     # log('info', f\"流式响应发送数据: {data}\")\n                     yield data\n"
-    },
-    {
       "path": "app/utils/api_key.py",
       "timestamp": "2026-12-02T14:07:34.223Z",
       "snapshot_id": "20261202_220734_167",
@@ -59,6 +53,12 @@
       "timestamp": "2026-12-02T14:44:57.413Z",
       "snapshot_id": "20261202_224457_382",
       "diff": "--- a/app/api/stream_handlers.py\n+++ b/app/api/stream_handlers.py\n@@ -1,5 +1,6 @@\n import asyncio\n import json\n+import time\n from fastapi.responses import StreamingResponse\n from app.models.schemas import ChatCompletionRequest\n from app.services import GeminiClient\n@@ -346,7 +347,6 @@\n                         data = f\"data: {json_payload}\\n\\n\"\n                     else:\n                         if stream_chunk_id is None:\n-                            import time\n                             stream_created = int(time.time())\n                             stream_chunk_id = f\"chatcmpl-{stream_created}\"\n                         data = openAI_from_Gemini(\n"
+    },
+    {
+      "path": "app/api/stream_handlers.py",
+      "timestamp": "2026-12-02T14:57:39.904Z",
+      "snapshot_id": "20261202_225739_883",
+      "diff": "--- a/app/api/stream_handlers.py\n+++ b/app/api/stream_handlers.py\n@@ -1,5 +1,6 @@\n import asyncio\n import json\n+import random\n import time\n from fastapi.responses import StreamingResponse\n from app.models.schemas import ChatCompletionRequest\n@@ -516,9 +517,22 @@\n         return \"success\"\n \n     except Exception as e:\n-        handle_gemini_error(e, api_key)\n-        # log('error', f\"假流式模式: API密钥 {api_key[:8]}... 请求失败: {error_detail}\",\n-        #     extra={'key': api_key[:8], 'request_type': 'fake-stream', 'model': chat_request.model})\n+        error_detail = handle_gemini_error(e, api_key)\n+        status_code = getattr(getattr(e, \"response\", None), \"status_code\", None)\n+        if status_code in (500, 502, 503, 504):\n+            jitter = random.uniform(1.0, 5.0)\n+            log(\n+                \"warning\",\n+                f\"假流式遇 {status_code}，抖动等待 {jitter:.2f}s 后进入下一轮轮询\",\n+                extra={\n+                    \"key\": api_key[:8],\n+                    \"request_type\": \"fake-stream\",\n+                    \"model\": chat_request.model,\n+                    \"status_code\": int(status_code),\n+                    \"error_message\": error_detail,\n+                },\n+            )\n+            await asyncio.sleep(jitter)\n         return \"error\"\n \n \n"
     }
   ],
   "last_check": null,
