@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from fastapi.responses import StreamingResponse
 from app.models.schemas import ChatCompletionRequest
 from app.services import GeminiClient
@@ -346,7 +347,6 @@ async def stream_response_generator(
                         data = f"data: {json_payload}\n\n"
                     else:
                         if stream_chunk_id is None:
-                            import time
                             stream_created = int(time.time())
                             stream_chunk_id = f"chatcmpl-{stream_created}"
                         data = openAI_from_Gemini(
