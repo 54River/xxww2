@@ -23,14 +23,15 @@ async def process_nonstream_request(
 ):
     """处理非流式API请求"""
     gemini_client = GeminiClient(current_api_key)
+    use_g2_safety = gemini_client._is_thinking_model(chat_request.model) or (
+        "gemini-2" in (chat_request.model or "").lower()
+    )
     # 创建调用 Gemini API 的主任务
     gemini_task = asyncio.create_task(
         gemini_client.complete_chat(
             chat_request,
             contents,
-            safety_settings_g2
-            if ("gemini-2" in chat_request.model or "gemini-3" in chat_request.model)
-            else safety_settings,
+            safety_settings_g2 if use_g2_safety else safety_settings,
             system_instruction,
         )
     )
@@ -89,15 +90,16 @@ async def process_nonstream_request_with_keepalive(
 ):
     """处理非流式API请求，带TCP保活功能"""
     gemini_client = GeminiClient(current_api_key)
+    use_g2_safety = gemini_client._is_thinking_model(chat_request.model) or (
+        "gemini-2" in (chat_request.model or "").lower()
+    )
 
     # 创建调用 Gemini API 的主任务
     gemini_task = asyncio.create_task(
         gemini_client.complete_chat(
             chat_request,
             contents,
-            safety_settings_g2
-            if ("gemini-2" in chat_request.model or "gemini-3" in chat_request.model)
-            else safety_settings,
+            safety_settings_g2 if use_g2_safety else safety_settings,
             system_instruction,
         )
     )
@@ -161,30 +163,25 @@ async def process_nonstream_request_with_simple_keepalive(
     cache_key: str,
     keepalive_interval: float = 30.0,  # 保活间隔，默认30秒
 ):
-    """处理非流式API请求，带简化TCP保活功能"""
+    """处理非流式API请求"""
     gemini_client = GeminiClient(current_api_key)
+    use_g2_safety = gemini_client._is_thinking_model(chat_request.model) or (
+        "gemini-2" in (chat_request.model or "").lower()
+    )
 
     # 创建调用 Gemini API 的主任务
     gemini_task = asyncio.create_task(
         gemini_client.complete_chat(
             chat_request,
             contents,
-            safety_settings_g2
-            if ("gemini-2" in chat_request.model or "gemini-3" in chat_request.model)
-            else safety_settings,
+            safety_settings_g2 if use_g2_safety else safety_settings,
             system_instruction,
         )
     )
 
-    # 创建保活任务
-    keepalive_task = asyncio.create_task(send_keepalive_messages(keepalive_interval))
-
     try:
         # 等待Gemini任务完成
         response_content = await gemini_task
-
-        # 取消保活任务
-        keepalive_task.cancel()
 
         response_content.set_model(chat_request.model)
 
@@ -216,8 +213,6 @@ async def process_nonstream_request_with_simple_keepalive(
         return "success"
 
     except Exception as e:
-        # 取消保活任务
-        keepalive_task.cancel()
         # 处理 API 调用过程中可能发生的任何异常
         handle_gemini_error(e, current_api_key)
         return "error"

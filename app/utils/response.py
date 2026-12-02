@@ -76,23 +76,26 @@ def _map_finish_reason(finish_reason, has_tool_calls=False):
     return mapping.get(finish_reason, finish_reason.lower())
 
 
-def openAI_from_Gemini(response, stream=True):
+def openAI_from_Gemini(response, stream=True, chunk_id=None, created=None):
     """
     根据 GeminiResponseWrapper 对象创建 OpenAI 标准响应对象块。
 
     Args:
         response: GeminiResponseWrapper 对象，包含响应数据。
+        stream: 是否为流式响应。
+        chunk_id: 可选的会话级固定响应 ID，用于流式分片保持一致。
+        created: 可选的会话级固定时间戳，用于流式分片保持一致。
 
     Returns:
         OpenAI 标准响应
     """
-    now_time = int(time.time())
-    chunk_id = f"chatcmpl-{now_time}"  # 使用时间戳生成唯一 ID
+    now_time = int(created) if created is not None else int(time.time())
+    resolved_id = chunk_id or f"chatcmpl-{now_time}"
     content_chunk = {}
     has_tool_calls = bool(response.function_call)
     mapped_finish_reason = _map_finish_reason(response.finish_reason, has_tool_calls=has_tool_calls)
     formatted_chunk = {
-        "id": chunk_id,
+        "id": resolved_id,
         "created": now_time,
         "model": response.model,
         "choices": [{"index": 0, "finish_reason": mapped_finish_reason}],
@@ -146,6 +149,8 @@ def openAI_from_Gemini(response, stream=True):
             "content": None,  # 函数调用时 content 为 null
             "tool_calls": tool_calls,
         }
+        if response.thoughts:
+            content_chunk["reasoning_content"] = response.thoughts
     elif response.text or response.thoughts:
         content_chunk = {"role": "assistant", "content": response.text}
         if response.thoughts:

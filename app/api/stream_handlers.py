@@ -320,14 +320,17 @@ async def stream_response_generator(
         success = False
         try:
             client = GeminiClient(api_key)
+            use_g2_safety = client._is_thinking_model(chat_request.model) or (
+                "gemini-2" in (chat_request.model or "").lower()
+            )
+            stream_chunk_id = None
+            stream_created = None
 
             # 获取流式响应
             stream_generator = client.stream_chat(
                 chat_request,
                 contents,
-                safety_settings_g2
-                if ("gemini-2" in chat_request.model or "gemini-3" in chat_request.model)
-                else safety_settings,
+                safety_settings_g2 if use_g2_safety else safety_settings,
                 system_instruction,
             )
             token = 0
@@ -342,7 +345,16 @@ async def stream_response_generator(
                         json_payload = json.dumps(chunk.data, ensure_ascii=False)
                         data = f"data: {json_payload}\n\n"
                     else:
-                        data = openAI_from_Gemini(chunk, stream=True)
+                        if stream_chunk_id is None:
+                            import time
+                            stream_created = int(time.time())
+                            stream_chunk_id = f"chatcmpl-{stream_created}"
+                        data = openAI_from_Gemini(
+                            chunk,
+                            stream=True,
+                            chunk_id=stream_chunk_id,
+                            created=stream_created,
+                        )
 
                     # log('info', f"流式响应发送数据: {data}")
                     yield data
