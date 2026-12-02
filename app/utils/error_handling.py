@@ -3,6 +3,8 @@ import random
 import asyncio
 import logging
 import re
+import httpx
+import requests
 from fastapi import HTTPException
 from app.utils.logging import log
 from app.utils.stats import api_stats_manager

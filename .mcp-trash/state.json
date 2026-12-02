@@ -1,12 +1,6 @@
 {
   "recent_edits": [
     {
-      "path": "app/services/gemini.py",
-      "timestamp": "2026-12-02T13:45:47.635Z",
-      "snapshot_id": "20261202_214547_564",
-      "diff": "--- a/app/services/gemini.py\n+++ b/app/services/gemini.py\n@@ -225,14 +225,37 @@\n     def __init__(self, api_key: str):\n         self.api_key = api_key\n \n-    # 判断是否为支持思考模式的模型\n+    # 判断是否为支持思考模式的模型（基于可配置的前缀/包含/排除规则）\n     @staticmethod\n     def _is_thinking_model(model: str) -> bool:\n-        m = (model or \"\").lower()\n-        if any(x in m for x in [\"image\", \"tts\", \"embedding\", \"imagen\", \"veo\", \"aqa\"]):\n+        m = (model or \"\").strip().lower()\n+        if not m:\n+            return False\n+\n+        rules = getattr(settings, \"THINKING_MODEL_RULES\", None) or {}\n+        exclude_terms = [\n+            str(x).strip().lower()\n+            for x in rules.get(\"exclude\", [])\n+            if str(x).strip()\n+        ]\n+        if any(term in m for term in exclude_terms):\n             return False\n-        return any(x in m for x in [\"gemini-2.5\", \"gemini-3\", \"thinking\"])\n \n+        prefixes = [\n+            str(x).strip().lower()\n+            for x in rules.get(\"prefixes\", [])\n+            if str(x).strip()\n+        ]\n+        if any(m.startswith(prefix) for prefix in prefixes):\n+            return True\n+\n+        contains_terms = [\n+            str(x).strip().lower()\n+            for x in rules.get(\"contains\", [])\n+            if str(x).strip()\n+        ]\n+        return any(term in m for term in contains_terms)\n+\n     # 请求参数处理\n     def _convert_request_data(\n         self, request, contents, safety_settings, system_instruction\n@@ -303,12 +326,11 @@\n         thinking_config = {}\n         is_thinking_model = self._is_thinking_model(request.model)\n         reasoning_effort = getattr(request, \"reasoning_effort\", None)\n+        raw_effort_map = getattr(settings, \"REASONING_EFFORT_BUDGET_MAP\", None) or {}\n         effort_budget_map = {\n-            \"none\": 0,\n-            \"minimal\": 0,\n-            \"low\": 1024,\n-            \"medium\": 8192,\n-            \"high\": 24576,\n+            str(k).strip().lower(): v\n+            for k, v in raw_effort_map.items()\n+            if str(k).strip()\n         }\n \n         if settings.ENABLE_THINKING and (\n"
-    },
-    {
       "path": "app/utils/response.py",
       "timestamp": "2026-12-02T14:00:32.724Z",
       "snapshot_id": "20261202_220032_687",
@@ -59,6 +53,12 @@
       "timestamp": "2026-12-02T14:36:04.765Z",
       "snapshot_id": "20261202_223604_754",
       "diff": "--- a/app/utils/error_handling.py\n+++ b/app/utils/error_handling.py\n@@ -1,6 +1,7 @@\n import json\n import random\n import asyncio\n+import logging\n import re\n from fastapi import HTTPException\n from app.utils.logging import log\n"
+    },
+    {
+      "path": "app/utils/error_handling.py",
+      "timestamp": "2026-12-02T14:39:10.335Z",
+      "snapshot_id": "20261202_223910_316",
+      "diff": "--- a/app/utils/error_handling.py\n+++ b/app/utils/error_handling.py\n@@ -3,6 +3,8 @@\n import asyncio\n import logging\n import re\n+import httpx\n+import requests\n from fastapi import HTTPException\n from app.utils.logging import log\n from app.utils.stats import api_stats_manager\n"
     }
   ],
   "last_check": null,
