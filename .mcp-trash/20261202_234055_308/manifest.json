@@ -1,0 +1,12 @@
+{
+  "files": [
+    {
+      "original_relative_path": "hajimiUI\\src\\components\\dashboard\\config\\VersionInfo.vue",
+      "existed": true
+    },
+    {
+      "original_relative_path": "page\\src\\components\\dashboard\\config\\VersionInfo.vue",
+      "existed": true
+    }
+  ]
+}

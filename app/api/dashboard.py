@@ -65,8 +65,8 @@ async def get_dashboard_data():
     minute_tokens = api_stats_manager.get_tokens_last_minute(now)
 
     # 获取时间序列数据
-    time_series_data, tokens_time_series = api_stats_manager.get_time_series_data(
-        30, now
+    time_series_data, tokens_time_series, success_rate_time_series = (
+        api_stats_manager.get_time_series_data(30, now)
     )
 
     # 获取API密钥使用统计
@@ -99,6 +99,7 @@ async def get_dashboard_data():
         "minute_tokens": minute_tokens,
         "calls_time_series": time_series_data,  # 添加API调用时间序列
         "tokens_time_series": tokens_time_series,  # 添加Token使用时间序列
+        "success_rate_time_series": success_rate_time_series,  # 添加API调用成功率时间序列
         "current_time": datetime.now().strftime("%H:%M:%S"),
         "logs": recent_logs,
         "api_key_stats": api_key_stats,

@@ -3,303 +3,235 @@ import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useDashboardStore } from '../../../stores/dashboard'
 import * as echarts from 'echarts'
 
-// 使用仪表盘存储
 const dashboardStore = useDashboardStore()
-// 图表DOM引用
 const chartContainer = ref(null)
-// 图表实例
 let chart = null
-// 数据
+
 const chartData = ref({
-  timestamps: [], // 时间点
-  apiCalls: [],   // API调用数
-  tokens: []      // Token使用量
+  timestamps: [],
+  successRates: [],
+  details: []
 })
 
-// 最大显示点数
 const MAX_POINTS = 30
-// 更新间隔（毫秒）
 const UPDATE_INTERVAL = 10000
-
-// 定时器引用
 let timer = null
 
-// 初始化图表
+function handleResize() {
+  chart && chart.resize()
+}
+
 function initChart() {
   if (!chartContainer.value) return
-  
-  // 创建图表实例
+
   chart = echarts.init(chartContainer.value)
-  
-  // 获取当前主题模式
+
   const isDark = dashboardStore.isDarkMode
-  const textColor = isDark ? '#e0e0e0' : '#666'
-  const axisLineColor = isDark ? '#555' : '#ccc'
-  
-  // 图表配置
+  const textColor = isDark ? '#9ca3af' : '#6b7280'
+  const titleColor = isDark ? '#e5e7eb' : '#374151'
+  const axisLineColor = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.1)'
+  const splitLineColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)'
+  const lineColor = isDark ? '#60a5fa' : '#3b82f6'
+
   const option = {
+    animation: false,
     title: {
-      text: 'API实时调用统计',
-      left: 'center',
+      text: 'API 调用成功率',
+      left: 'left',
+      top: 2,
       textStyle: {
-        color: textColor
+        color: titleColor,
+        fontSize: 13,
+        fontWeight: 500
       }
     },
     tooltip: {
       trigger: 'axis',
-      axisPointer: {
-        type: 'cross',
-        label: {
-          backgroundColor: '#6a7985'
-        }
-      }
-    },
-    legend: {
-      data: ['API调用次数', 'Token使用量'],
-      top: 30,
+      backgroundColor: isDark ? '#1f2937' : '#ffffff',
+      borderColor: axisLineColor,
+      borderWidth: 1,
       textStyle: {
-        color: textColor
+        color: titleColor,
+        fontSize: 12
+      },
+      axisPointer: {
+        type: 'line',
+        lineStyle: {
+          color: axisLineColor,
+          type: 'dashed'
+        }
+      },
+      formatter: (params) => {
+        const item = Array.isArray(params) ? params[0] : params
+        if (!item) return ''
+        const idx = item.dataIndex
+        const detail = chartData.value.details[idx] || { calls: 0, errors: 0 }
+        const rateText =
+          item.value === null || item.value === undefined || Number.isNaN(Number(item.value))
+            ? '暂无数据'
+            : `${Number(item.value).toFixed(2)}%`
+        return [
+          `<div>${item.axisValue}</div>`,
+          `<div>成功率：${rateText}</div>`,
+          `<div>成功调用：${detail.calls}　错误次数：${detail.errors}</div>`
+        ].join('')
       }
     },
     grid: {
-      left: '3%',
-      right: '4%',
-      bottom: '3%',
+      top: 34,
+      left: 12,
+      right: 16,
+      bottom: 8,
       containLabel: true
     },
     xAxis: {
       type: 'category',
       boundaryGap: false,
       data: chartData.value.timestamps,
-      axisLabel: {
-        rotate: 45,
-        color: textColor
-      },
+      axisTick: { show: false },
       axisLine: {
-        lineStyle: {
-          color: axisLineColor
-        }
+        lineStyle: { color: axisLineColor }
+      },
+      axisLabel: {
+        color: textColor,
+        fontSize: 11,
+        margin: 8
+      },
+      splitLine: { show: false }
+    },
+    yAxis: {
+      type: 'value',
+      min: 0,
+      max: 100,
+      interval: 25,
+      axisTick: { show: false },
+      axisLine: { show: false },
+      axisLabel: {
+        color: textColor,
+        fontSize: 11,
+        formatter: '{value}%'
       },
       splitLine: {
         lineStyle: {
-          color: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)'
+          color: splitLineColor,
+          type: 'dashed'
         }
       }
     },
-    yAxis: [
-      {
-        type: 'value',
-        name: 'API调用次数',
-        position: 'left',
-        axisLine: {
-          show: true,
-          lineStyle: {
-            color: '#5470c6'
-          }
-        },
-        axisLabel: {
-          formatter: '{value}',
-          color: textColor
-        },
-        splitLine: {
-          lineStyle: {
-            color: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)'
-          }
-        }
-      },
-      {
-        type: 'value',
-        name: 'Token使用量',
-        position: 'right',
-        axisLine: {
-          show: true,
-          lineStyle: {
-            color: '#91cc75'
-          }
-        },
-        axisLabel: {
-          formatter: '{value}',
-          color: textColor
-        },
-        splitLine: {
-          lineStyle: {
-            color: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)'
-          }
-        }
-      }
-    ],
     series: [
       {
-        name: 'API调用次数',
+        name: '调用成功率',
         type: 'line',
-        smooth: true,
-        data: chartData.value.apiCalls,
-        itemStyle: {
-          color: '#5470c6'
+        smooth: false,
+        showSymbol: false,
+        symbol: 'circle',
+        symbolSize: 5,
+        connectNulls: false,
+        data: chartData.value.successRates,
+        lineStyle: {
+          color: lineColor,
+          width: 1.75
         },
-        areaStyle: {
-          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(84, 112, 198, 0.5)' },
-            { offset: 1, color: 'rgba(84, 112, 198, 0.1)' }
-          ])
-        }
-      },
-      {
-        name: 'Token使用量',
-        type: 'line',
-        yAxisIndex: 1,
-        smooth: true,
-        data: chartData.value.tokens,
         itemStyle: {
-          color: '#91cc75'
-        },
-        areaStyle: {
-          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(145, 204, 117, 0.5)' },
-            { offset: 1, color: 'rgba(145, 204, 117, 0.1)' }
-          ])
+          color: lineColor
         }
       }
     ]
   }
-  
-  // 应用配置
+
   chart.setOption(option)
-  
-  // 响应窗口大小变化
-  window.addEventListener('resize', () => {
-    chart && chart.resize()
-  })
 }
 
-// 更新图表数据
 function updateChartData() {
-  // 清空之前的数据
-  chartData.value.timestamps = []
-  chartData.value.apiCalls = []
-  chartData.value.tokens = []
-  
-  // 获取当前时间
-  const now = new Date()
-  const timeString = now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-  
-  // 使用后端提供的时间序列数据
-  if (dashboardStore.timeSeriesData.calls.length > 0 && dashboardStore.timeSeriesData.tokens.length > 0) {
-    // 使用后端的时间序列数据
-    chartData.value.timestamps = dashboardStore.timeSeriesData.calls.map(point => point.time)
-    chartData.value.apiCalls = dashboardStore.timeSeriesData.calls.map(point => point.value)
-    chartData.value.tokens = dashboardStore.timeSeriesData.tokens.map(point => point.value)
+  const series = dashboardStore.timeSeriesData.successRate || []
+  const timestamps = []
+  const successRates = []
+  const details = []
+
+  if (series.length > 0) {
+    series.forEach((point) => {
+      timestamps.push(point.time)
+      const val =
+        point.value === null || point.value === undefined ? null : Number(point.value)
+      successRates.push(val)
+      details.push({
+        calls: point.calls ?? 0,
+        errors: point.errors ?? 0
+      })
+    })
   } else {
-    // 后备方案：使用最新的调用次数
-    const apiCalls = dashboardStore.status.minuteCalls
-    const tokenSum = calculateTokenSum()
-    
-    // 添加数据点
-    chartData.value.timestamps.push(timeString)
-    chartData.value.apiCalls.push(apiCalls)
-    chartData.value.tokens.push(tokenSum)
+    const now = new Date()
+    const timeString = now.toLocaleTimeString('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit'
+    })
+    timestamps.push(timeString)
+    successRates.push(null)
+    details.push({ calls: 0, errors: 0 })
   }
-  
-  // 限制显示点数
-  if (chartData.value.timestamps.length > MAX_POINTS) {
-    const toRemove = chartData.value.timestamps.length - MAX_POINTS
-    chartData.value.timestamps.splice(0, toRemove)
-    chartData.value.apiCalls.splice(0, toRemove)
-    chartData.value.tokens.splice(0, toRemove)
+
+  if (timestamps.length > MAX_POINTS) {
+    const toRemove = timestamps.length - MAX_POINTS
+    timestamps.splice(0, toRemove)
+    successRates.splice(0, toRemove)
+    details.splice(0, toRemove)
   }
-  
-  // 更新图表
+
+  chartData.value.timestamps = timestamps
+  chartData.value.successRates = successRates
+  chartData.value.details = details
+
   if (chart) {
     chart.setOption({
       xAxis: {
         data: chartData.value.timestamps
       },
       series: [
-        { data: chartData.value.apiCalls },
-        { data: chartData.value.tokens }
+        {
+          data: chartData.value.successRates
+        }
       ]
     })
   }
 }
 
-// 计算最近一分钟内的Token总量
-function calculateTokenSum() {
-  let sum = 0
-  
-  if (dashboardStore.apiKeyStats.length > 0) {
-    // 这里简化处理，显示最近的token总量变化
-    // 实际项目中可能需要更精确的统计逻辑
-    sum = dashboardStore.apiKeyStats.reduce((total, key) => {
-      // 计算该密钥下所有模型的token总和
-      const keyTokens = Object.values(key.model_stats || {}).reduce((sum, model) => {
-        return sum + (model.tokens || 0)
-      }, 0)
-      return total + keyTokens / 100 // 缩放数值以便在图表中更好显示
-    }, 0)
-  }
-  
-  return Math.round(sum)
-}
+watch(
+  () => dashboardStore.isDarkMode,
+  () => {
+    if (chart) {
+      chart.dispose()
+      chart = null
+      nextTick(() => {
+        initChart()
+        updateChartData()
+      })
+    }
+  },
+  { immediate: false }
+)
 
-// 监听夜间模式变化
-watch(() => dashboardStore.isDarkMode, (newValue) => {
-  if (chart) {
-    // 重新初始化图表以适应主题变化
-    chart.dispose()
-    nextTick(() => {
-      initChart()
-      // 重新填充数据
-      if (chartData.value.timestamps.length > 0) {
-        chart.setOption({
-          xAxis: {
-            data: chartData.value.timestamps
-          },
-          series: [
-            { data: chartData.value.apiCalls },
-            { data: chartData.value.tokens }
-          ]
-        })
-      }
-    })
-  }
-}, { immediate: false })
-
-// 组件挂载时初始化
 onMounted(() => {
-  // 初始化图表
   initChart()
-  
-  // 第一次更新数据
   updateChartData()
-  
-  // 设置定时更新
+  window.addEventListener('resize', handleResize)
+
   timer = setInterval(() => {
-    // 刷新仪表盘数据
     dashboardStore.fetchDashboardData().then(() => {
-      // 更新图表
       updateChartData()
     })
   }, UPDATE_INTERVAL)
 })
 
-// 组件卸载时清理
 onUnmounted(() => {
-  // 清除定时器
   if (timer) {
     clearInterval(timer)
     timer = null
   }
-  
-  // 销毁图表实例
+  window.removeEventListener('resize', handleResize)
   if (chart) {
     chart.dispose()
     chart = null
   }
-  
-  // 移除事件监听
-  window.removeEventListener('resize', () => {
-    chart && chart.resize()
-  })
 })
 </script>
 
@@ -311,43 +243,25 @@ onUnmounted(() => {
 
 <style scoped>
 .api-calls-chart-container {
-  margin: 20px 0;
+  margin: 16px 0;
   border-radius: var(--radius-lg);
   background-color: var(--stats-item-bg);
-  padding: 15px;
-  box-shadow: var(--shadow-sm);
+  padding: 14px 16px;
   border: 1px solid var(--card-border);
-  transition: all 0.3s ease;
-}
-
-.api-calls-chart-container:hover {
-  box-shadow: var(--shadow-md);
-  border-color: var(--button-primary);
-  transform: translateY(-3px);
-}
-
-.chart-title {
-  margin-top: 0;
-  margin-bottom: 15px;
-  color: var(--color-heading);
-  font-weight: 600;
-  text-align: center;
 }
 
 .chart-container {
   width: 100%;
-  height: 350px;
+  height: 220px;
 }
 
 @media (max-width: 768px) {
-  .chart-container {
-    height: 300px;
+  .api-calls-chart-container {
+    padding: 12px;
   }
-}
 
-@media (max-width: 480px) {
   .chart-container {
-    height: 250px;
+    height: 190px;
   }
 }
-</style> 
+</style>

@@ -18,8 +18,9 @@ export const useDashboardStore = defineStore('dashboard', () => {
 
   // 添加图表相关的时间序列数据
   const timeSeriesData = ref({
-    calls: [],  // API调用时间序列
-    tokens: []  // Token使用时间序列
+    calls: [],       // API调用时间序列
+    tokens: [],      // Token使用时间序列
+    successRate: []  // API调用成功率时间序列
   })
 
   const config = ref({
@@ -113,6 +114,10 @@ export const useDashboardStore = defineStore('dashboard', () => {
     
     if (data.tokens_time_series) {
       timeSeriesData.value.tokens = data.tokens_time_series
+    }
+
+    if (data.success_rate_time_series) {
+      timeSeriesData.value.successRate = data.success_rate_time_series
     }
 
     // 更新配置数据
