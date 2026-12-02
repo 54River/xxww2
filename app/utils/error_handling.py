@@ -1,7 +1,5 @@
 import json
-import requests
-import httpx  # 添加 httpx 导入
-import logging
+import random
 import asyncio
 import re
 from fastapi import HTTPException
@@ -177,13 +175,14 @@ async def handle_api_error(
     # 同时检查 requests 和 httpx 的 HTTPError
     if isinstance(e, (requests.exceptions.HTTPError, httpx.HTTPStatusError)):
         status_code = e.response.status_code
-        # 对 500/502/503/504 临时上游错误实现短退避重试，最多重试 3 次
+        # 对 500/502/503/504 临时上游错误实现带抖动退避重试，最多重试 3 次
         if retry_count < 3 and status_code in (500, 502, 503, 504):
             error_detail = handle_gemini_error(e, api_key)
-            wait_time = min(0.5 * (2**retry_count), 8.0)
+            jitter = random.uniform(1.0, 5.0)
+            wait_time = round(min(0.5 * (2**retry_count), 8.0) + jitter, 2)
             log(
                 "warning",
-                f"{error_detail}，等待 {wait_time:.1f}s 后重试 ({retry_count + 1}/3)",
+                f"{error_detail}，附加抖动 {jitter:.2f}s，共等待 {wait_time:.2f}s 后重试 ({retry_count + 1}/3)",
                 extra={
                     "key": api_key[:8],
                     "request_type": request_type,

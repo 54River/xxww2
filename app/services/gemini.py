@@ -504,13 +504,27 @@ class GeminiClient:
         }
 
         try:
+            t_start = time.monotonic()
             async with httpx.AsyncClient() as client:
-                response = await client.post(
-                    url, headers=headers, json=data, timeout=600
-                )
-                response.raise_for_status()  # 检查 HTTP 错误状态
+                async with client.stream(
+                    "POST", url, headers=headers, json=data, timeout=600
+                ) as response:
+                    t_headers = time.monotonic()
+                    response.raise_for_status()  # 检查 HTTP 错误状态
+                    raw_bytes = await response.aread()
+                    t_body = time.monotonic()
 
-            return GeminiResponseWrapper(response.json())
+            header_sec = t_headers - t_start
+            body_sec = t_body - t_headers
+            total_sec = t_body - t_start
+            if total_sec >= 5.0:
+                log(
+                    "INFO",
+                    f"非流式耗时明细：等响应头 {header_sec:.1f}s，收完整内容 {body_sec:.1f}s，合计 {total_sec:.1f}s",
+                    extra={"model": model},
+                )
+
+            return GeminiResponseWrapper(json.loads(raw_bytes.decode("utf-8")))
         except Exception:
             raise
 
