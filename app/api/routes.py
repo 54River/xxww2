@@ -1,4 +1,5 @@
 import json
+import time
 from typing import Optional, Union
 from fastapi import (
     APIRouter,
@@ -166,6 +167,7 @@ async def aistudio_chat_completions(
     _2=Depends(verify_user_agent),
 ):
     format_type = getattr(request, "format_type", None)
+    req_start_ts = time.monotonic()
     if format_type and (format_type == "gemini"):
         is_gemini = True
     else:
@@ -226,24 +228,42 @@ async def aistudio_chat_completions(
             )
 
             # 等待已有任务完成
+            wait_timeout = float(getattr(settings, "ACTIVE_TASK_WAIT_TIMEOUT", 240))
             try:
                 # 设置超时，避免无限等待
-                await asyncio.wait_for(active_task, timeout=240)
+                await asyncio.wait_for(active_task, timeout=wait_timeout)
 
                 # 使用任务结果
                 if active_task.done() and not active_task.cancelled():
                     result = active_task.result()
                     active_requests_manager.remove(pool_key)
                     if result:
+                        elapsed_ms = int((time.monotonic() - req_start_ts) * 1000)
+                        log(
+                            "info",
+                            f"复用进行中任务完成，耗时 {elapsed_ms}ms",
+                            extra={
+                                "request_type": "stream" if request.stream else "non-stream",
+                                "model": request.model,
+                            },
+                        )
                         return result
 
             except (asyncio.TimeoutError, asyncio.CancelledError) as e:
                 # 任务超时或被取消的情况下，记录日志然后让代码继续执行
                 error_type = "超时" if isinstance(e, asyncio.TimeoutError) else "被取消"
+                task_state = (
+                    "cancelled"
+                    if active_task.cancelled()
+                    else ("done" if active_task.done() else "running")
+                )
                 log(
                     "warning",
-                    f"等待已有任务{error_type}: {pool_key}",
-                    extra={"request_type": "non-stream", "model": request.model},
+                    f"等待已有任务{error_type} ({wait_timeout:.0f}s, 状态={task_state}): {pool_key[:8]}...",
+                    extra={
+                        "request_type": "stream" if request.stream else "non-stream",
+                        "model": request.model,
+                    },
                 )
 
                 # 从活跃请求池移除该任务
@@ -306,6 +326,16 @@ async def aistudio_chat_completions(
         if not settings.PUBLIC_MODE:
             active_requests_manager.remove(pool_key)
 
+        elapsed_ms = int((time.monotonic() - req_start_ts) * 1000)
+        if elapsed_ms >= 5000:
+            log(
+                "info",
+                f"慢请求完成，总耗时 {elapsed_ms}ms",
+                extra={
+                    "request_type": "stream" if request.stream else "non-stream",
+                    "model": request.model,
+                },
+            )
         return response
     except Exception as e:
         if not settings.PUBLIC_MODE:

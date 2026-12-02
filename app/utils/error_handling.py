@@ -28,6 +28,23 @@ def sanitize_string(text: str) -> str:
     return api_key_pattern.sub(redact_key, text)
 
 
+def _extract_gemini_error_reason(response) -> str:
+    """轻量提取 Gemini 错误详情中的 status/reason 提示，方便排查配额或地区限制。"""
+    if response is None:
+        return ""
+    try:
+        payload = response.json()
+        if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+            err = payload["error"]
+            status_str = str(err.get("status") or "").strip()
+            msg_str = sanitize_string(str(err.get("message") or "").strip())
+            parts = [p for p in [status_str, msg_str[:160]] if p]
+            return " | ".join(parts)
+    except Exception:
+        pass
+    return ""
+
+
 def handle_gemini_error(error, current_api_key) -> str:
     """
     统一处理来自Gemini的错误，并返回一个对用户友好的、清洗过的错误信息。
@@ -40,14 +57,22 @@ def handle_gemini_error(error, current_api_key) -> str:
     if isinstance(error, (requests.exceptions.HTTPError, httpx.HTTPStatusError)):
         status_code = error.response.status_code
         api_stats_manager.record_error(current_api_key, status_code)
-        log_extra = {"key": key_for_log, "status_code": status_code}
+        reason_detail = _extract_gemini_error_reason(getattr(error, "response", None))
+        log_extra = {
+            "key": key_for_log,
+            "status_code": status_code,
+            "error_message": reason_detail or sanitized_full_error_str[:160],
+        }
         error_message = ""  # 初始化 error_message
 
         if status_code == 400:
             try:
                 error_data = error.response.json()
                 if "error" in error_data:
-                    if error_data["error"].get("code") == "invalid_argument":
+                    err_obj = error_data["error"]
+                    err_code = err_obj.get("code")
+                    err_status = err_obj.get("status", "")
+                    if err_code == "invalid_argument" and "key" in str(err_obj.get("message", "")).lower():
                         error_message = "无效的 API 密钥"
                         log(
                             "ERROR",
@@ -56,14 +81,13 @@ def handle_gemini_error(error, current_api_key) -> str:
                         )
                         return error_message
 
-                    # 处理其他400错误
                     detail_message = sanitize_string(
-                        error_data["error"].get("message", "Bad Request")
+                        err_obj.get("message", "Bad Request")
                     )
-                    error_message = f"400 错误请求: {detail_message}"
+                    prefix = f"[{err_status}] " if err_status else ""
+                    error_message = f"400 错误请求: {prefix}{detail_message}"
                     log("WARNING", error_message, extra=log_extra)
                     return error_message
-                # 如果 'error' 键不存在，提供一个通用的400错误信息
                 error_message = "400 错误请求：响应格式不符合预期"
                 log("WARNING", error_message, extra=log_extra)
                 return error_message
@@ -73,27 +97,25 @@ def handle_gemini_error(error, current_api_key) -> str:
                 return error_message
 
         elif status_code == 403:
-            error_message = "权限被拒绝"
+            hint = f" ({reason_detail})" if reason_detail else ""
+            error_message = f"权限被拒绝或地区受限{hint}"
             log(
                 "ERROR",
-                error_message,
-                extra={"key": current_api_key[:8], "status_code": status_code},
+                f"{key_for_log} → {error_message}",
+                extra=log_extra,
             )
             return error_message
 
         elif status_code == 429:
-            error_message = "API 密钥配额已用尽或其他原因"
-            log("WARNING", error_message, extra=log_extra)
+            hint = f" ({reason_detail})" if reason_detail else ""
+            error_message = f"API 密钥配额已用尽或触发速率限制{hint}"
+            log("WARNING", f"{key_for_log} → {error_message}", extra=log_extra)
             return error_message
 
-        elif status_code == 500:
-            error_message = "Gemini API 内部错误"
-            log("WARNING", error_message, extra=log_extra)
-            return error_message
-
-        elif status_code == 503:
-            error_message = "Gemini API 服务繁忙"
-            log("WARNING", error_message, extra=log_extra)
+        elif status_code in (500, 502, 503, 504):
+            hint = f" ({reason_detail})" if reason_detail else ""
+            error_message = f"Gemini 上游临时错误({status_code}){hint}"
+            log("WARNING", f"{key_for_log} → {error_message}", extra=log_extra)
             return error_message
 
         else:
@@ -155,60 +177,49 @@ async def handle_api_error(
     # 同时检查 requests 和 httpx 的 HTTPError
     if isinstance(e, (requests.exceptions.HTTPError, httpx.HTTPStatusError)):
         status_code = e.response.status_code
-        # 对500和503错误实现自动重试机制, 最多重试3次
-        if retry_count < 3 and (status_code == 500 or status_code == 503):
-            error_message = (
-                "Gemini API 内部错误"
-                if (status_code == 500)
-                else "Gemini API 服务目前不可用"
-            )
-
-            # 等待时间 : MIN_RETRY_DELAY=1, MAX_RETRY_DELAY=16
-            wait_time = min(1 * (2**retry_count), 16)
+        # 对 500/502/503/504 临时上游错误实现短退避重试，最多重试 3 次
+        if retry_count < 3 and status_code in (500, 502, 503, 504):
+            error_detail = handle_gemini_error(e, api_key)
+            wait_time = min(0.5 * (2**retry_count), 8.0)
             log(
                 "warning",
-                f"{error_message}，将等待{wait_time}秒后重试 ({retry_count + 1}/3)",
+                f"{error_detail}，等待 {wait_time:.1f}s 后重试 ({retry_count + 1}/3)",
                 extra={
                     "key": api_key[:8],
                     "request_type": request_type,
                     "model": model,
                     "status_code": int(status_code),
+                    "error_message": error_detail,
                 },
             )
-            # 等待后返回重试信号
             await asyncio.sleep(wait_time)
-            return {"remove_cache": False}
+            return {"remove_cache": False, "error": error_detail}
 
         elif status_code == 429:
-            error_message = "API 密钥配额已用尽或其他原因"
-            log(
-                "WARNING",
-                "429 官方资源耗尽或其他原因",
-                extra={
-                    "key": api_key[:8],
-                    "status_code": status_code,
-                    "error_message": error_message,
-                },
-            )
-            # key_manager.blacklist_key(api_key)
-
+            error_detail = handle_gemini_error(e, api_key)
+            if key_manager and hasattr(key_manager, "cooldown_key"):
+                key_manager.cooldown_key(api_key, duration=45.0, reason="429_quota_or_rate")
             return {
                 "remove_cache": False,
-                "error": error_message,
+                "error": error_detail,
+                "should_switch_key": True,
+            }
+
+        elif status_code == 403:
+            error_detail = handle_gemini_error(e, api_key)
+            if key_manager and hasattr(key_manager, "cooldown_key"):
+                key_manager.cooldown_key(api_key, duration=120.0, reason="403_permission_or_region")
+            return {
+                "remove_cache": True,
+                "error": error_detail,
                 "should_switch_key": True,
             }
 
         else:
             error_detail = handle_gemini_error(e, api_key)
-
-            # # 重试次数用尽，在日志中输出错误状态码
-            # log('error', f"Gemini 服务器错误({status_code})",
-            #     extra={'key': api_key[:8], 'request_type': request_type, 'model': model, 'status_code': int(status_code)})
-
-            # 不再切换密钥，直接向客户端抛出HTTP异常
             raise HTTPException(
                 status_code=int(status_code),
-                detail=f"Gemini API 服务器错误({status_code})，请稍后重试",
+                detail=f"Gemini API 错误({status_code}): {error_detail}",
             )
 
     # 对于其他错误，返回切换密钥的信号，并输出错误信息到日志中

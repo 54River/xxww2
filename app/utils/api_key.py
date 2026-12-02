@@ -3,6 +3,7 @@ import re
 import os
 import logging
 import asyncio
+import time
 from apscheduler.schedulers.background import BackgroundScheduler
 from app.utils.logging import format_log_message
 import app.config.settings as settings
@@ -21,10 +22,40 @@ class APIKeyManager:
                 break
 
         self.key_stack = []  # 初始化密钥栈
+        self._cooldowns = {}  # 单调时间戳记录 {api_key: cooldown_until_monotonic}
+        self._error_streaks = {}  # 轻量记录连续 429/异常次数，用于短退避
         self._reset_key_stack()  # 初始化时创建随机密钥栈
         self.scheduler = BackgroundScheduler()
         self.scheduler.start()
         self.lock = asyncio.Lock()  # Added lock
+
+    def _cleanup_expired_cooldowns(self, now: float):
+        expired = [k for k, until in self._cooldowns.items() if until <= now]
+        for k in expired:
+            self._cooldowns.pop(k, None)
+
+    def cooldown_key(self, api_key: str, duration: float = 45.0, reason: str = ""):
+        """为 Key 设置短时冷却（按单调时钟记录，轻量无额外线程）。"""
+        if not api_key:
+            return
+        now = time.monotonic()
+        self._cleanup_expired_cooldowns(now)
+        streak = self._error_streaks.get(api_key, 0) + 1
+        self._error_streaks[api_key] = streak
+        # 轻量退避，上限不超过 180 秒，避免长期误封
+        effective_duration = min(duration * (1.5 ** min(streak - 1, 3)), 180.0)
+        self._cooldowns[api_key] = now + effective_duration
+        log_msg = format_log_message(
+            "WARNING",
+            f"{api_key[:8]}... 冷却 {effective_duration:.1f}s ({reason or 'rate_limit'})",
+        )
+        logger.warning(log_msg)
+
+    def clear_key_cooldown(self, api_key: str):
+        if not api_key:
+            return
+        self._cooldowns.pop(api_key, None)
+        self._error_streaks.pop(api_key, None)
 
     def _reset_key_stack(self):
         """创建并随机化密钥栈"""
@@ -33,22 +64,32 @@ class APIKeyManager:
         self.key_stack = shuffled_keys
 
     async def get_available_key(self):
-        """从栈顶获取密钥，若栈空则重新生成
-
-        实现负载均衡：
-        1. 维护一个随机排序的栈存储apikey
-        2. 每次调用从栈顶取出一个key返回
-        3. 栈空时重新随机生成栈
-        4. 确保异步和并发安全
-        """
+        """从栈顶获取可用密钥（优先跳过冷却中的 Key），若栈空则重新生成"""
         async with self.lock:
-            # 如果栈为空，重新生成
+            now = time.monotonic()
+            self._cleanup_expired_cooldowns(now)
+
             if not self.key_stack:
                 self._reset_key_stack()
 
-            # 从栈顶取出key
-            if self.key_stack:
-                return self.key_stack.pop()
+            # 尝试在当前栈中找到未处于冷却期的 Key
+            deferred_cooling_keys = []
+            while self.key_stack:
+                candidate = self.key_stack.pop()
+                if self._cooldowns.get(candidate, 0.0) <= now:
+                    # 将此前被跳过的冷却 Key 放回栈底，保持轻量轮转
+                    for cooled in reversed(deferred_cooling_keys):
+                        self.key_stack.insert(0, cooled)
+                    return candidate
+                deferred_cooling_keys.append(candidate)
+
+            # 若全部都在冷却中，回退返回最早冷却到期的 Key（并把其余放回）
+            if deferred_cooling_keys:
+                deferred_cooling_keys.sort(key=lambda k: self._cooldowns.get(k, 0.0))
+                earliest_key = deferred_cooling_keys[0]
+                for cooled in reversed(deferred_cooling_keys[1:]):
+                    self.key_stack.insert(0, cooled)
+                return earliest_key
 
             # 如果没有可用的API密钥，记录错误
             if not self.api_keys:
