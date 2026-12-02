@@ -1,3 +1,4 @@
+import json
 import os
 import pathlib
 import logging
@@ -73,6 +74,47 @@ ENABLE_THINKING = os.environ.get("ENABLE_THINKING", "true").lower() in [
     "1",
     "yes",
 ]
+
+# 思考模型规则配置（支持环境变量传入 JSON 覆盖，排除优先于前缀/包含匹配）
+DEFAULT_THINKING_MODEL_RULES = {
+    "exclude": ["image", "tts", "embedding", "imagen", "veo", "aqa"],
+    "prefixes": ["gemini-2.5", "gemini-3", "gemini-4"],
+    "contains": ["thinking"],
+}
+
+
+def _load_json_dict_setting(env_name: str, default_value: dict) -> dict:
+    raw = os.environ.get(env_name, "").strip()
+    if not raw:
+        return json.loads(json.dumps(default_value))
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+    logging.getLogger("hajimi").warning(
+        f"环境变量 {env_name} 非合法 JSON 对象，已回退默认配置"
+    )
+    return json.loads(json.dumps(default_value))
+
+
+THINKING_MODEL_RULES = _load_json_dict_setting(
+    "THINKING_MODEL_RULES", DEFAULT_THINKING_MODEL_RULES
+)
+
+# 推理档位（reasoning_effort）到 thinkingBudget 的可配置映射
+DEFAULT_REASONING_EFFORT_BUDGET_MAP = {
+    "none": 0,
+    "minimal": 0,
+    "low": 1024,
+    "medium": 8192,
+    "high": 24576,
+}
+
+REASONING_EFFORT_BUDGET_MAP = _load_json_dict_setting(
+    "REASONING_EFFORT_BUDGET_MAP", DEFAULT_REASONING_EFFORT_BUDGET_MAP
+)
 
 # 空响应重试次数限制
 MAX_EMPTY_RESPONSES = int(

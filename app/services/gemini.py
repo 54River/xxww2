@@ -225,13 +225,36 @@ class GeminiClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
 
-    # 判断是否为支持思考模式的模型
+    # 判断是否为支持思考模式的模型（基于可配置的前缀/包含/排除规则）
     @staticmethod
     def _is_thinking_model(model: str) -> bool:
-        m = (model or "").lower()
-        if any(x in m for x in ["image", "tts", "embedding", "imagen", "veo", "aqa"]):
+        m = (model or "").strip().lower()
+        if not m:
             return False
-        return any(x in m for x in ["gemini-2.5", "gemini-3", "thinking"])
+
+        rules = getattr(settings, "THINKING_MODEL_RULES", None) or {}
+        exclude_terms = [
+            str(x).strip().lower()
+            for x in rules.get("exclude", [])
+            if str(x).strip()
+        ]
+        if any(term in m for term in exclude_terms):
+            return False
+
+        prefixes = [
+            str(x).strip().lower()
+            for x in rules.get("prefixes", [])
+            if str(x).strip()
+        ]
+        if any(m.startswith(prefix) for prefix in prefixes):
+            return True
+
+        contains_terms = [
+            str(x).strip().lower()
+            for x in rules.get("contains", [])
+            if str(x).strip()
+        ]
+        return any(term in m for term in contains_terms)
 
     # 请求参数处理
     def _convert_request_data(
@@ -303,12 +326,11 @@ class GeminiClient:
         thinking_config = {}
         is_thinking_model = self._is_thinking_model(request.model)
         reasoning_effort = getattr(request, "reasoning_effort", None)
+        raw_effort_map = getattr(settings, "REASONING_EFFORT_BUDGET_MAP", None) or {}
         effort_budget_map = {
-            "none": 0,
-            "minimal": 0,
-            "low": 1024,
-            "medium": 8192,
-            "high": 24576,
+            str(k).strip().lower(): v
+            for k, v in raw_effort_map.items()
+            if str(k).strip()
         }
 
         if settings.ENABLE_THINKING and (
