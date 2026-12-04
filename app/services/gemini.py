@@ -11,6 +11,7 @@ import secrets
 import string
 import app.config.settings as settings
 
+from app.utils.error_handling import sanitize_string
 from app.utils.logging import log
 
 _THOUGHT_SIGNATURE_CACHE: "OrderedDict[str, str]" = OrderedDict()
@@ -457,6 +458,19 @@ class GeminiClient:
                     # 检查响应状态码，如果不是成功，则先消费响应体再抛出异常
                     if response.status_code != 200:
                         await response.aread()
+                        if response.status_code >= 400:
+                            raw_err = sanitize_string(response.text)
+                            log(
+                                "WARNING",
+                                f"GOOGLE_RAW_ERR: {response.status_code} | {raw_err}",
+                                extra={
+                                    "key": f"{self.api_key[:4]}.....{self.api_key[-6:]}",
+                                    "request_type": "stream",
+                                    "model": model,
+                                    "status_code": response.status_code,
+                                    "error_message": raw_err[:500],
+                                },
+                            )
                         response.raise_for_status()
 
                     buffer = b""  # 用于累积可能不完整的 JSON 数据
@@ -511,6 +525,20 @@ class GeminiClient:
                     "POST", url, headers=headers, json=data, timeout=600
                 ) as response:
                     t_headers = time.monotonic()
+                    if response.status_code >= 400:
+                        await response.aread()
+                        raw_err = sanitize_string(response.text)
+                        log(
+                            "WARNING",
+                            f"GOOGLE_RAW_ERR: {response.status_code} | {raw_err}",
+                            extra={
+                                "key": f"{self.api_key[:4]}.....{self.api_key[-6:]}",
+                                "request_type": "non-stream",
+                                "model": model,
+                                "status_code": response.status_code,
+                                "error_message": raw_err[:500],
+                            },
+                        )
                     response.raise_for_status()  # 检查 HTTP 错误状态
                     raw_bytes = await response.aread()
                     t_body = time.monotonic()
