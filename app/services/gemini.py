@@ -460,15 +460,15 @@ class GeminiClient:
                         await response.aread()
                         if response.status_code >= 400:
                             raw_err = sanitize_string(response.text)
+                            short_err = raw_err[:240] + ("..." if len(raw_err) > 240 else "")
                             log(
                                 "WARNING",
-                                f"GOOGLE_RAW_ERR: {response.status_code} | {raw_err}",
+                                f"GOOGLE_RAW_ERR: {response.status_code} | {short_err}",
                                 extra={
                                     "key": f"{self.api_key[:4]}.....{self.api_key[-6:]}",
                                     "request_type": "stream",
                                     "model": model,
                                     "status_code": response.status_code,
-                                    "error_message": raw_err[:500],
                                 },
                             )
                         response.raise_for_status()
@@ -528,15 +528,15 @@ class GeminiClient:
                     if response.status_code >= 400:
                         await response.aread()
                         raw_err = sanitize_string(response.text)
+                        short_err = raw_err[:240] + ("..." if len(raw_err) > 240 else "")
                         log(
                             "WARNING",
-                            f"GOOGLE_RAW_ERR: {response.status_code} | {raw_err}",
+                            f"GOOGLE_RAW_ERR: {response.status_code} | {short_err}",
                             extra={
                                 "key": f"{self.api_key[:4]}.....{self.api_key[-6:]}",
                                 "request_type": "non-stream",
                                 "model": model,
                                 "status_code": response.status_code,
-                                "error_message": raw_err[:500],
                             },
                         )
                     response.raise_for_status()  # 检查 HTTP 错误状态
