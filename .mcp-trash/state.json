@@ -1,6 +1,18 @@
 {
   "recent_edits": [
     {
+      "path": "app/services/gemini.py",
+      "timestamp": "2026-12-02T14:32:38.389Z",
+      "snapshot_id": "20261202_223238_367",
+      "diff": "--- a/app/services/gemini.py\n+++ b/app/services/gemini.py\n@@ -504,13 +504,27 @@\n         }\n \n         try:\n+            t_start = time.monotonic()\n             async with httpx.AsyncClient() as client:\n-                response = await client.post(\n-                    url, headers=headers, json=data, timeout=600\n+                async with client.stream(\n+                    \"POST\", url, headers=headers, json=data, timeout=600\n+                ) as response:\n+                    t_headers = time.monotonic()\n+                    response.raise_for_status()  # 检查 HTTP 错误状态\n+                    raw_bytes = await response.aread()\n+                    t_body = time.monotonic()\n+\n+            header_sec = t_headers - t_start\n+            body_sec = t_body - t_headers\n+            total_sec = t_body - t_start\n+            if total_sec >= 5.0:\n+                log(\n+                    \"INFO\",\n+                    f\"非流式耗时明细：等响应头 {header_sec:.1f}s，收完整内容 {body_sec:.1f}s，合计 {total_sec:.1f}s\",\n+                    extra={\"model\": model},\n                 )\n-                response.raise_for_status()  # 检查 HTTP 错误状态\n \n-            return GeminiResponseWrapper(response.json())\n+            return GeminiResponseWrapper(json.loads(raw_bytes.decode(\"utf-8\")))\n         except Exception:\n             raise\n \n"
+    },
+    {
+      "path": "app/utils/error_handling.py",
+      "timestamp": "2026-12-02T14:36:04.765Z",
+      "snapshot_id": "20261202_223604_754",
+      "diff": "--- a/app/utils/error_handling.py\n+++ b/app/utils/error_handling.py\n@@ -1,6 +1,7 @@\n import json\n import random\n import asyncio\n+import logging\n import re\n from fastapi import HTTPException\n from app.utils.logging import log\n"
+    },
+    {
       "path": "app/utils/error_handling.py",
       "timestamp": "2026-12-02T14:39:10.335Z",
       "snapshot_id": "20261202_223910_316",
@@ -47,18 +59,6 @@
       "timestamp": "2026-12-04T13:47:54.507Z",
       "snapshot_id": "20261204_214754_480",
       "diff": "--- a/app/api/nonstream_handlers.py\n+++ b/app/api/nonstream_handlers.py\n@@ -1,4 +1,5 @@\n import asyncio\n+import random\n from fastapi.responses import StreamingResponse\n from app.models.schemas import ChatCompletionRequest\n from app.services import GeminiClient\n@@ -73,6 +74,20 @@\n     except Exception as e:\n         # 处理 API 调用过程中可能发生的任何异常\n         handle_gemini_error(e, current_api_key)\n+        status_code = getattr(getattr(e, \"response\", None), \"status_code\", None)\n+        if status_code in (429, 500, 502, 503, 504):\n+            jitter = random.uniform(1.0, 5.0)\n+            log(\n+                \"warning\",\n+                f\"非流式遇 {status_code}，抖动等待 {jitter:.2f}s 后继续重试\",\n+                extra={\n+                    \"key\": current_api_key[:8],\n+                    \"request_type\": \"non-stream\",\n+                    \"model\": chat_request.model,\n+                    \"status_code\": int(status_code),\n+                },\n+            )\n+            await asyncio.sleep(jitter)\n         return \"error\"\n \n \n@@ -148,6 +163,20 @@\n         keepalive_task.cancel()\n         # 处理 API 调用过程中可能发生的任何异常\n         handle_gemini_error(e, current_api_key)\n+        status_code = getattr(getattr(e, \"response\", None), \"status_code\", None)\n+        if status_code in (429, 500, 502, 503, 504):\n+            jitter = random.uniform(1.0, 5.0)\n+            log(\n+                \"warning\",\n+                f\"非流式遇 {status_code}，抖动等待 {jitter:.2f}s 后继续重试\",\n+                extra={\n+                    \"key\": current_api_key[:8],\n+                    \"request_type\": \"non-stream\",\n+                    \"model\": chat_request.model,\n+                    \"status_code\": int(status_code),\n+                },\n+            )\n+            await asyncio.sleep(jitter)\n         return \"error\"\n \n \n@@ -215,6 +244,20 @@\n     except Exception as e:\n         # 处理 API 调用过程中可能发生的任何异常\n         handle_gemini_error(e, current_api_key)\n+        status_code = getattr(getattr(e, \"response\", None), \"status_code\", None)\n+        if status_code in (429, 500, 502, 503, 504):\n+            jitter = random.uniform(1.0, 5.0)\n+            log(\n+                \"warning\",\n+                f\"非流式遇 {status_code}，抖动等待 {jitter:.2f}s 后继续重试\",\n+                extra={\n+                    \"key\": current_api_key[:8],\n+                    \"request_type\": \"non-stream\",\n+                    \"model\": chat_request.model,\n+                    \"status_code\": int(status_code),\n+                },\n+            )\n+            await asyncio.sleep(jitter)\n         return \"error\"\n \n \n"
-    },
-    {
-      "path": "app/utils/error_handling.py",
-      "timestamp": "2026-12-08T00:47:36.394Z",
-      "snapshot_id": "20261208_084736_307",
-      "diff": "--- a/app/utils/error_handling.py\n+++ b/app/utils/error_handling.py\n@@ -34,6 +34,8 @@\n     if response is None:\n         return \"\"\n     try:\n+        if getattr(response, \"is_stream_consumed\", True) is False and getattr(response, \"_content\", None) is None:\n+            return \"\"\n         payload = response.json()\n         if isinstance(payload, dict) and isinstance(payload.get(\"error\"), dict):\n             err = payload[\"error\"]\n"
-    },
-    {
-      "path": "app/services/gemini.py",
-      "timestamp": "2026-12-08T00:47:37.546Z",
-      "snapshot_id": "20261208_084737_516",
-      "diff": "--- a/app/services/gemini.py\n+++ b/app/services/gemini.py\n@@ -525,8 +525,9 @@\n                     \"POST\", url, headers=headers, json=data, timeout=600\n                 ) as response:\n                     t_headers = time.monotonic()\n-                    if response.status_code >= 400:\n+                    if response.status_code != 200 and not response.is_closed:\n                         await response.aread()\n+                    if response.status_code >= 400:\n                         raw_err = sanitize_string(response.text)\n                         short_err = raw_err[:240] + (\"...\" if len(raw_err) > 240 else \"\")\n                         log(\n"
     }
   ],
   "last_check": null,

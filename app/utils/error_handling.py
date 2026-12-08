@@ -34,8 +34,6 @@ def _extract_gemini_error_reason(response) -> str:
     if response is None:
         return ""
     try:
-        if getattr(response, "is_stream_consumed", True) is False and getattr(response, "_content", None) is None:
-            return ""
         payload = response.json()
         if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
             err = payload["error"]

@@ -525,9 +525,8 @@ class GeminiClient:
                     "POST", url, headers=headers, json=data, timeout=600
                 ) as response:
                     t_headers = time.monotonic()
-                    if response.status_code != 200 and not response.is_closed:
-                        await response.aread()
                     if response.status_code >= 400:
+                        await response.aread()
                         raw_err = sanitize_string(response.text)
                         short_err = raw_err[:240] + ("..." if len(raw_err) > 240 else "")
                         log(
