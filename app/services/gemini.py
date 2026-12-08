@@ -536,10 +536,9 @@ class GeminiClient:
                     if response.status_code >= 400:
                         raw_err = sanitize_string(response.text)
                         short_err = raw_err[:240] + ("..." if len(raw_err) > 240 else "")
-                        debug_payload = json.dumps(data, ensure_ascii=False)[:400]
                         log(
                             "WARNING",
-                            f"GOOGLE_RAW_ERR: {response.status_code} | {short_err} | req={debug_payload}",
+                            f"GOOGLE_RAW_ERR: {response.status_code} | {short_err}",
                             extra={
                                 "key": f"{self.api_key[:4]}.....{self.api_key[-6:]}",
                                 "request_type": "non-stream",
