@@ -272,12 +272,9 @@ class GeminiClient:
                 model_lower = (model or "").strip().lower()
                 if "flash-lite" in model_lower and "gemini-3" in model_lower:
                     gen_cfg = data.get("generationConfig")
-                    if isinstance(gen_cfg, dict):
+                    if isinstance(gen_cfg, dict) and "thinkingConfig" in gen_cfg:
                         gen_cfg = dict(gen_cfg)
                         gen_cfg.pop("thinkingConfig", None)
-                        max_out = gen_cfg.get("maxOutputTokens")
-                        if isinstance(max_out, int) and max_out > 8192:
-                            gen_cfg["maxOutputTokens"] = 8192
                         data["generationConfig"] = gen_cfg
         else:
             api_version, data = self._convert_openAI_request(
