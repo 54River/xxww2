@@ -269,6 +269,13 @@ class GeminiClient:
             if request.payload:
                 # 将 Pydantic 模型转换为字典, 假设 Pydantic V2+
                 data = request.payload.model_dump(exclude_none=True)
+                model_lower = (model or "").strip().lower()
+                if "flash-lite" in model_lower and "gemini-3" in model_lower:
+                    gen_cfg = data.get("generationConfig")
+                    if isinstance(gen_cfg, dict) and "thinkingConfig" in gen_cfg:
+                        gen_cfg = dict(gen_cfg)
+                        gen_cfg.pop("thinkingConfig", None)
+                        data["generationConfig"] = gen_cfg
         else:
             api_version, data = self._convert_openAI_request(
                 request, contents, safety_settings, system_instruction
@@ -536,10 +543,19 @@ class GeminiClient:
                     if response.status_code >= 400:
                         raw_err = sanitize_string(response.text)
                         short_err = raw_err[:240] + ("..." if len(raw_err) > 240 else "")
-                        debug_payload = json.dumps(data, ensure_ascii=False)[:400]
+                        gen_cfg_summary = ""
+                        if isinstance(data, dict):
+                            gen_cfg_summary = json.dumps(
+                                {
+                                    "keys": list(data.keys()),
+                                    "generationConfig": data.get("generationConfig"),
+                                    "contents_len": len(data.get("contents") or []),
+                                },
+                                ensure_ascii=False,
+                            )[:300]
                         log(
                             "WARNING",
-                            f"GOOGLE_RAW_ERR: {response.status_code} | {short_err} | req={debug_payload}",
+                            f"GOOGLE_RAW_ERR: {response.status_code} | {short_err} | meta={gen_cfg_summary}",
                             extra={
                                 "key": f"{self.api_key[:4]}.....{self.api_key[-6:]}",
                                 "request_type": "non-stream",
