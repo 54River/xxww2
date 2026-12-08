@@ -1,5 +1,4 @@
 import asyncio
-import random
 from fastapi.responses import StreamingResponse
 from app.models.schemas import ChatCompletionRequest
 from app.services import GeminiClient
@@ -74,20 +73,6 @@ async def process_nonstream_request(
     except Exception as e:
         # 处理 API 调用过程中可能发生的任何异常
         handle_gemini_error(e, current_api_key)
-        status_code = getattr(getattr(e, "response", None), "status_code", None)
-        if status_code in (429, 500, 502, 503, 504):
-            jitter = random.uniform(1.0, 5.0)
-            log(
-                "warning",
-                f"非流式遇 {status_code}，抖动等待 {jitter:.2f}s 后继续重试",
-                extra={
-                    "key": current_api_key[:8],
-                    "request_type": "non-stream",
-                    "model": chat_request.model,
-                    "status_code": int(status_code),
-                },
-            )
-            await asyncio.sleep(jitter)
         return "error"
 
 
@@ -163,20 +148,6 @@ async def process_nonstream_request_with_keepalive(
         keepalive_task.cancel()
         # 处理 API 调用过程中可能发生的任何异常
         handle_gemini_error(e, current_api_key)
-        status_code = getattr(getattr(e, "response", None), "status_code", None)
-        if status_code in (429, 500, 502, 503, 504):
-            jitter = random.uniform(1.0, 5.0)
-            log(
-                "warning",
-                f"非流式遇 {status_code}，抖动等待 {jitter:.2f}s 后继续重试",
-                extra={
-                    "key": current_api_key[:8],
-                    "request_type": "non-stream",
-                    "model": chat_request.model,
-                    "status_code": int(status_code),
-                },
-            )
-            await asyncio.sleep(jitter)
         return "error"
 
 
@@ -244,20 +215,6 @@ async def process_nonstream_request_with_simple_keepalive(
     except Exception as e:
         # 处理 API 调用过程中可能发生的任何异常
         handle_gemini_error(e, current_api_key)
-        status_code = getattr(getattr(e, "response", None), "status_code", None)
-        if status_code in (429, 500, 502, 503, 504):
-            jitter = random.uniform(1.0, 5.0)
-            log(
-                "warning",
-                f"非流式遇 {status_code}，抖动等待 {jitter:.2f}s 后继续重试",
-                extra={
-                    "key": current_api_key[:8],
-                    "request_type": "non-stream",
-                    "model": chat_request.model,
-                    "status_code": int(status_code),
-                },
-            )
-            await asyncio.sleep(jitter)
         return "error"
 
 
