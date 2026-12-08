@@ -1,12 +1,6 @@
 {
   "recent_edits": [
     {
-      "path": "app/utils/error_handling.py",
-      "timestamp": "2026-12-02T14:39:10.335Z",
-      "snapshot_id": "20261202_223910_316",
-      "diff": "--- a/app/utils/error_handling.py\n+++ b/app/utils/error_handling.py\n@@ -3,6 +3,8 @@\n import asyncio\n import logging\n import re\n+import httpx\n+import requests\n from fastapi import HTTPException\n from app.utils.logging import log\n from app.utils.stats import api_stats_manager\n"
-    },
-    {
       "path": "app/services/gemini.py",
       "timestamp": "2026-12-02T14:44:57.413Z",
       "snapshot_id": "20261202_224457_382",
@@ -59,6 +53,12 @@
       "timestamp": "2026-12-08T00:47:37.546Z",
       "snapshot_id": "20261208_084737_516",
       "diff": "--- a/app/services/gemini.py\n+++ b/app/services/gemini.py\n@@ -525,8 +525,9 @@\n                     \"POST\", url, headers=headers, json=data, timeout=600\n                 ) as response:\n                     t_headers = time.monotonic()\n-                    if response.status_code >= 400:\n+                    if response.status_code != 200 and not response.is_closed:\n                         await response.aread()\n+                    if response.status_code >= 400:\n                         raw_err = sanitize_string(response.text)\n                         short_err = raw_err[:240] + (\"...\" if len(raw_err) > 240 else \"\")\n                         log(\n"
+    },
+    {
+      "path": "app/services/gemini.py",
+      "timestamp": "2026-12-08T10:37:44.720Z",
+      "snapshot_id": "20261208_183744_658",
+      "diff": "--- a/app/services/gemini.py\n+++ b/app/services/gemini.py\n@@ -326,7 +326,9 @@\n \n         # 智能构建 thinkingConfig：仅对思考模型或显式请求思考参数时生效，避免非思考模型报 400\n         thinking_config = {}\n-        is_thinking_model = self._is_thinking_model(request.model)\n+        model_lower = (request.model or \"\").strip().lower()\n+        is_lite_flash_model = \"flash-lite\" in model_lower and \"gemini-3\" in model_lower\n+        is_thinking_model = self._is_thinking_model(request.model) and not is_lite_flash_model\n         reasoning_effort = getattr(request, \"reasoning_effort\", None)\n         raw_effort_map = getattr(settings, \"REASONING_EFFORT_BUDGET_MAP\", None) or {}\n         effort_budget_map = {\n@@ -348,7 +350,11 @@\n                 thinking_config[\"thinkingBudget\"] = request.thinking_budget\n \n             # 当思考未显式关闭且预算不为 0 时，开启思考内容返回\n-            if getattr(request, \"enable_thinking\", True) and thinking_config.get(\"thinkingBudget\") != 0:\n+            if (\n+                not is_lite_flash_model\n+                and getattr(request, \"enable_thinking\", True)\n+                and thinking_config.get(\"thinkingBudget\") != 0\n+            ):\n                 thinking_config[\"includeThoughts\"] = True\n \n         if thinking_config:\n"
     }
   ],
   "last_check": null,

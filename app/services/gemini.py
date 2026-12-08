@@ -326,7 +326,9 @@ class GeminiClient:
 
         # 智能构建 thinkingConfig：仅对思考模型或显式请求思考参数时生效，避免非思考模型报 400
         thinking_config = {}
-        is_thinking_model = self._is_thinking_model(request.model)
+        model_lower = (request.model or "").strip().lower()
+        is_lite_flash_model = "flash-lite" in model_lower and "gemini-3" in model_lower
+        is_thinking_model = self._is_thinking_model(request.model) and not is_lite_flash_model
         reasoning_effort = getattr(request, "reasoning_effort", None)
         raw_effort_map = getattr(settings, "REASONING_EFFORT_BUDGET_MAP", None) or {}
         effort_budget_map = {
@@ -348,7 +350,11 @@ class GeminiClient:
                 thinking_config["thinkingBudget"] = request.thinking_budget
 
             # 当思考未显式关闭且预算不为 0 时，开启思考内容返回
-            if getattr(request, "enable_thinking", True) and thinking_config.get("thinkingBudget") != 0:
+            if (
+                not is_lite_flash_model
+                and getattr(request, "enable_thinking", True)
+                and thinking_config.get("thinkingBudget") != 0
+            ):
                 thinking_config["includeThoughts"] = True
 
         if thinking_config:
