@@ -275,9 +275,7 @@ class GeminiClient:
                     if isinstance(gen_cfg, dict):
                         gen_cfg = dict(gen_cfg)
                         gen_cfg.pop("thinkingConfig", None)
-                        max_out = gen_cfg.get("maxOutputTokens")
-                        if isinstance(max_out, int) and max_out > 8192:
-                            gen_cfg["maxOutputTokens"] = 8192
+                        gen_cfg.pop("maxOutputTokens", None)
                         data["generationConfig"] = gen_cfg
         else:
             api_version, data = self._convert_openAI_request(
