@@ -1,12 +1,6 @@
 {
   "recent_edits": [
     {
-      "path": "app/services/gemini.py",
-      "timestamp": "2026-12-02T14:44:57.413Z",
-      "snapshot_id": "20261202_224457_382",
-      "diff": "--- a/app/services/gemini.py\n+++ b/app/services/gemini.py\n@@ -1,6 +1,7 @@\n import json\n import os\n import threading\n+import time\n from collections import OrderedDict\n from app.models.schemas import ChatCompletionRequest\n from dataclasses import dataclass\n"
-    },
-    {
       "path": "app/api/stream_handlers.py",
       "timestamp": "2026-12-02T14:44:57.413Z",
       "snapshot_id": "20261202_224457_382",
@@ -59,6 +53,12 @@
       "timestamp": "2026-12-08T10:37:44.720Z",
       "snapshot_id": "20261208_183744_658",
       "diff": "--- a/app/services/gemini.py\n+++ b/app/services/gemini.py\n@@ -326,7 +326,9 @@\n \n         # 智能构建 thinkingConfig：仅对思考模型或显式请求思考参数时生效，避免非思考模型报 400\n         thinking_config = {}\n-        is_thinking_model = self._is_thinking_model(request.model)\n+        model_lower = (request.model or \"\").strip().lower()\n+        is_lite_flash_model = \"flash-lite\" in model_lower and \"gemini-3\" in model_lower\n+        is_thinking_model = self._is_thinking_model(request.model) and not is_lite_flash_model\n         reasoning_effort = getattr(request, \"reasoning_effort\", None)\n         raw_effort_map = getattr(settings, \"REASONING_EFFORT_BUDGET_MAP\", None) or {}\n         effort_budget_map = {\n@@ -348,7 +350,11 @@\n                 thinking_config[\"thinkingBudget\"] = request.thinking_budget\n \n             # 当思考未显式关闭且预算不为 0 时，开启思考内容返回\n-            if getattr(request, \"enable_thinking\", True) and thinking_config.get(\"thinkingBudget\") != 0:\n+            if (\n+                not is_lite_flash_model\n+                and getattr(request, \"enable_thinking\", True)\n+                and thinking_config.get(\"thinkingBudget\") != 0\n+            ):\n                 thinking_config[\"includeThoughts\"] = True\n \n         if thinking_config:\n"
+    },
+    {
+      "path": "app/services/gemini.py",
+      "timestamp": "2026-12-08T10:42:42.907Z",
+      "snapshot_id": "20261208_184242_892",
+      "diff": "--- a/app/services/gemini.py\n+++ b/app/services/gemini.py\n@@ -536,9 +536,10 @@\n                     if response.status_code >= 400:\n                         raw_err = sanitize_string(response.text)\n                         short_err = raw_err[:240] + (\"...\" if len(raw_err) > 240 else \"\")\n+                        debug_payload = json.dumps(data, ensure_ascii=False)[:400]\n                         log(\n                             \"WARNING\",\n-                            f\"GOOGLE_RAW_ERR: {response.status_code} | {short_err}\",\n+                            f\"GOOGLE_RAW_ERR: {response.status_code} | {short_err} | req={debug_payload}\",\n                             extra={\n                                 \"key\": f\"{self.api_key[:4]}.....{self.api_key[-6:]}\",\n                                 \"request_type\": \"non-stream\",\n"
     }
   ],
   "last_check": null,
